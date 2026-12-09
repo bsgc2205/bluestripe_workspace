@@ -121,7 +121,7 @@ function recordHTML(r, o = {}){
   const item = r.itemId ? db.items.find(i => i.id === r.itemId) : null;
   const tags = (r.tags || []).length ? `<div class="tags">${r.tags.map(t => `<span class="tag">${hl(t)}</span>`).join('')}</div>` : '';
   const linkHtml = links.length ? `<div class="links">${links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(u))}</a>`).join('')}</div>` : '';
-  const ckHtml = total && !o.compact ? `<div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>
+  const ckHtml = total && !o.compact ? `${typeof flowSteps === 'function' && flowSteps(r) ? '' : `<div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>`}
     <details class="ck" data-ck-rec="${esc(r.id)}"${openCk.has(r.id) ? ' open' : ''}><summary>${ck.length ? `단계 ${ckDone}/${ck.length}` : ''}${ck.length && dc.length ? ', ' : ''}${dc.length ? `서류 ${dcDone}/${dc.length}` : ''}${naN ? ` · 해당 없음 ${naN}` : ''}</summary>
       ${ck.length ? `<ul>${ck.map((x,i) => ckItem(r.id,'c',i,x, stepMetaOf(r, x.text))).join('')}</ul>` : ''}
       ${dc.length ? `<p class="ck-sub">필요 서류</p><ul>${dc.map((x,i) => ckItem(r.id,'d',i,x)).join('')}</ul>` : ''}
@@ -197,7 +197,11 @@ function todayItems(){
       acts:`<button class="mini strong" data-dl-done="${esc(r.id)}|${esc(d.id)}">처리 완료</button><button class="mini" data-edit-rec="${esc(r.id)}">기록</button>`});
   });
   const later = db.checkLater || {}, td = today();
-  if(mailCache) mailThreadsList().map(t => ({t, f:threadFlags(t)})).filter(x => !x.f.old && !x.f.ref && (x.f.request || x.f.ageH >= OVERDUE_H) && !((later['mail:' + x.t.key] || {}).until > td)).forEach(({t, f}) => {
+  if(mailCache && typeof rvCheckRows === 'function') rvCheckRows().filter(x => !((later[x.row.key] || {}).until > td)).forEach(x => {   // 12/09: 검토 문의는 '새 의뢰·업무 시작'이 아니라 문의 회신으로 — 확인함 '문의 답변 초안'과 같은 줄
+    out.push({mk:x.t.key, cl:x.row.t2.split(' · ')[0], lvl:x.row.lvl === 'act' ? 'act' : 'chk', pri:x.row.lvl === 'act' ? 1.3 : 2.5, kind:'문의 회신', title:x.row.t1, sub:x.row.t2,
+      acts:`<button class="mini strong" data-rv="${esc(x.t.key)}">${x.rv ? '초안 보기' : '초안 만들기'}</button><button class="mini" data-mail-attach="${esc(x.t.key)}">기록에 붙이기</button><button class="mini" data-chk-later="${esc(x.row.key)}">나중에</button>`});
+  });
+  if(mailCache) mailThreadsList().map(t => ({t, f:threadFlags(t)})).filter(x => !x.f.old && !x.f.ref && threadKind(x.t) !== 'review' && (x.f.request || x.f.ageH >= OVERDUE_H) && !((later['mail:' + x.t.key] || {}).until > td)).forEach(({t, f}) => {
     out.push({mk:t.key, cl:f.client ? f.client.name : '업체 미지정', lvl:'act', pri:f.request ? 1 : 2, kind:f.request ? '새 의뢰' : '미연결 메일', title:t.last.subject || '(제목 없음)', sub:`${f.client ? f.client.name : '업체 미지정'} · ${t.ms.length}통 · ${Math.floor(f.ageH / 24) ? Math.floor(f.ageH / 24) + '일' : Math.floor(f.ageH) + '시간'} 경과`,
       acts:`<button class="mini strong" data-mail-make="${esc(t.key)}">업무 시작</button><button class="mini" data-mail-attach="${esc(t.key)}">기록에 붙이기</button><button class="mini" data-chk-later="${esc('mail:' + t.key)}">나중에</button><button class="mini ghosty" data-mail-ignore="${esc(t.key)}">업무 아님</button>`});
   });
@@ -433,7 +437,7 @@ function viewClient(){
     ${String((c.terms || {}).caution || '').trim() ? `<p class="caution-why terms-caution"><b>주의</b> ${esc(String(c.terms.caution).trim().split('\n')[0].slice(0, 160))}${String(c.terms.caution).trim().includes('\n') || String(c.terms.caution).length > 160 ? ' …' : ''} <button class="linkish" data-cpanel="${esc(c.id)}|terms">자세히</button></p>` : ''}
     ${typeof clientInsightHTML === 'function' ? clientInsightHTML(c) : ''}
     <div class="cpanel-bar" role="group" aria-label="업체 자료 펼치기">${ip.filter(x => x.k !== 'items').map(x => cpanelBtn(c, x)).join('')}</div>
-    ${cpanelsHTML(c, items, ip)}
+    ${cpanelsHTML(c, items, ip, 'top')}
     <div class="chips" role="group" aria-label="업무 유형">${['전체', ...types].map(t => `<button class="chip${t === typeFilter ? ' on' : ''}" data-chip="${esc(t)}">${esc(t)}</button>`).join('')}</div>
     <div class="client-grid hist-first">
       <section>
@@ -459,7 +463,8 @@ function viewClient(){
           : '<p class="empty">이 업체만의 처리 순서를 정리해 두면 다음 건을 진행할 때 체크리스트로 바로 불러올 수 있습니다.</p>'}
         ${typeFilter === '전체' && db.procedures.some(p => !p.clientId) ? '<p class="hint">업무 유형을 고르면 해당 공통 절차도 함께 보입니다.</p>' : ''}
       </section>
-    </div>`;
+    </div>
+    ${cpanelsHTML(c, items, ip, 'items')}`;   // 12/09 d: 품목·요건 패널은 업무 히스토리·처리 절차 아래
 }
 
 /* ---------- 11/22 c 업체 화면 패널: 품목·요건·담당자·관세 납부·정정·KC·질의·자료 갱신은 버튼을 눌러 같은 화면 위쪽에 펼침 ----------
@@ -533,8 +538,8 @@ function cpanelBtn(c, x, big){
   const on = cpanelIs(c.id, x.k);
   return `<button class="cp-btn${big ? ' btn' : ''}${on ? ' on' : ''}${x.warn ? ' warn' : ''}" data-cpanel="${esc(c.id)}|${x.k}" aria-expanded="${on}"${x.title ? ` title="${esc(x.title)}"` : ''}>${esc(x.t)}${x.n !== '' && x.n !== undefined ? ` <span class="cp-n">${esc(String(x.n))}</span>` : ''}${(x.sub || []).length ? ` <span class="cp-sub">${x.warn ? '⚠ ' : ''}${esc(x.sub.join(' · '))}</span>` : ''}${x.nN ? ` <span class="cp-new" title="새로 생기거나 바뀐 품목">N ${x.nN}</span>` : ''} <span class="cp-arr" aria-hidden="true">${on ? '▴' : '▾'}</span></button>`;
 }
-function cpanelsHTML(c, items, ip){
-  const open = ip.filter(x => cpanelIs(c.id, x.k));
+function cpanelsHTML(c, items, ip, where){
+  const open = ip.filter(x => cpanelIs(c.id, x.k) && (where === 'items' ? x.k === 'items' : x.k !== 'items'));
   if(!open.length) return '';
   const body = x => x.k === 'items' ? clientItemsSection(c, items, x) : x.k === 'terms' ? clientTermsSection(c) : x.k === 'poa' ? clientPoaSection(c) : x.k === 'rates' ? clientRatesSection(c) : x.k === 'contacts' ? clientContactsSection(c) : x.k === 'pay' ? x.html : x.k === 'amend' ? amendSection(c)
     : x.k === 'kc' ? kcSection(c) : x.k === 'inq' ? (typeof clientInqSection === 'function' ? clientInqSection(c) : '') : x.k === 'upd' ? (typeof clientUpdatesSection === 'function' ? clientUpdatesSection(c).replace('<details class="old-mails client-updates">', '<details class="old-mails client-updates" open>') : '') : '';
@@ -547,7 +552,7 @@ let cpSeenT = 0;
 
 /* ---------- 업체 품목·요건 (11/13 g): 대표 품목 7개만 먼저 보이고, 나머지는 펼치기·검색 — 품목이 많은 업체의 긴 스크롤 방지 ----------
    대표 순서: 이 품목으로 처리한 기록 수(최근 24개월 가중) → 위험도(정정·검사·요건) → 최근 처리일 → 이름. 검색은 품목·HS·세율·요건·기관·메모 글자. */
-const ITEM_TOP = 7;
+const ITEM_TOP = 5;   // 12/09 d: 대표 품목 5개, 나머지는 펼치기
 let itemMoreOpen = new Set(), clientItemQ = {cid:'', q:''};
 function clientItemsSection(c, items, info){
   const nw = new Map(((info || {}).ri || []).filter(x => x.nw).map(x => [x.it.id, x.nw]));
@@ -555,7 +560,7 @@ function clientItemsSection(c, items, info){
   db.records.forEach(r => { if(!r.itemId) return; const u = use.get(r.itemId) || {n:0, last:''}; u.n += recDate(r) >= since ? 2 : 1; if(recDate(r) > u.last) u.last = recDate(r); use.set(r.itemId, u); });
   const risk = i => typeof itemRisk === 'function' ? itemRisk(i).score : 0;
   const ranked = items.map(i => ({i, u:use.get(i.id) || {n:0, last:''}, k:risk(i)})).sort((a, b) => (nw.has(b.i.id) ? 1 : 0) - (nw.has(a.i.id) ? 1 : 0) || b.u.n - a.u.n || b.k - a.k || (b.u.last > a.u.last ? 1 : b.u.last < a.u.last ? -1 : 0) || a.i.name.localeCompare(b.i.name, 'ko'));
-  const topN = Math.max(ITEM_TOP, nw.size), split = items.length > topN, top = split ? ranked.slice(0, topN) : ranked, rest = split ? ranked.slice(topN).sort((a, b) => a.i.name.localeCompare(b.i.name, 'ko')) : [];
+  const topN = ITEM_TOP, split = items.length > topN, top = split ? ranked.slice(0, topN) : ranked, rest = split ? ranked.slice(topN).sort((a, b) => a.i.name.localeCompare(b.i.name, 'ko')) : [];
   const q = clientItemQ.cid === c.id ? clientItemQ.q.trim().toLowerCase() : '';
   const hay = i => [i.name, i.hs, i.tariff, i.reqs, i.agency, i.notes].join(' ').toLowerCase();
   const row = ({i, u}) => `<tr data-q="${esc(hay(i))}"${q && !hay(i).includes(q) ? ' hidden' : ''}${nw.has(i.id) ? ' class="is-new"' : ''}><td>${nw.has(i.id) ? `<span class="cp-new" title="${esc(nw.get(i.id))}">N</span> ` : ''}<strong>${esc(i.name)}</strong>${nw.has(i.id) && nw.get(i.id) !== '새 품목' ? ` <span class="hint">(${esc(nw.get(i.id))})</span>` : ''}${typeof itemRiskHTML === 'function' ? itemRiskHTML(i) : ''}${u.n ? `<span class="hint"> · 처리 ${esc(String(db.records.filter(r => r.itemId === i.id).length))}건</span>` : ''}${i.notes ? `<div class="hint">${esc(i.notes)}</div>` : ''}${extItemHTML(i)}</td><td class="hs">${esc(i.hs)}</td><td>${esc(i.tariff)}</td><td class="pre">${esc(i.reqs)}</td><td>${esc(i.agency)}</td><td><button class="mini" data-edit-item="${esc(i.id)}">수정</button></td></tr>`;
@@ -564,7 +569,7 @@ function clientItemsSection(c, items, info){
   const cats = {}, laws = new Set(); ((info || {}).ri || []).forEach(x => { x.r.cats.forEach(k => { cats[k] = (cats[k] || 0) + 1; }); x.r.laws.forEach(l => laws.add(l)); });
   const reqLine = Object.keys(cats).length ? `<p class="hint req-line">요건 있는 품목: ${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<b>${esc(k)} ${n}</b>`).join(' · ')}${laws.size ? ` <span>(세관장확인 법령: ${esc([...laws].slice(0, 6).join(', '))}${laws.size > 6 ? ' 외' : ''})</span>` : ''}</p>` : '';
   return `<section class="items">
-      <div class="sec-head"><h3>품목·요건 <span class="cnt">${items.length}개${split ? ` · 대표 ${topN}개 먼저` : ''}${nw.size ? ` · 새로 바뀜 ${nw.size}` : ''}</span></h3><span class="btn-row">${split ? `<input type="search" id="cItemQ" data-cid="${esc(c.id)}" class="item-q" placeholder="품목·HS·요건 검색" value="${esc(clientItemQ.cid === c.id ? clientItemQ.q : '')}"><span class="hint" data-item-n>${q ? `${hits}개 찾음` : ''}</span>` : ''}<button class="mini" data-new-item data-client="${esc(c.id)}">품목 추가</button></span></div>
+      <div class="sec-head"><h3>품목·요건 <span class="cnt">${items.length}개${split ? ` · 대표 ${topN}개 먼저` : ''}${nw.size ? ` · 새로 바뀜 ${nw.size}${nw.size > topN ? '(나머지는 펼쳐서)' : ''}` : ''}</span></h3><span class="btn-row">${split ? `<input type="search" id="cItemQ" data-cid="${esc(c.id)}" class="item-q" placeholder="품목·HS·요건 검색" value="${esc(clientItemQ.cid === c.id ? clientItemQ.q : '')}"><span class="hint" data-item-n>${q ? `${hits}개 찾음` : ''}</span>` : ''}<button class="mini" data-new-item data-client="${esc(c.id)}">품목 추가</button></span></div>
       ${reqLine}
       ${items.length ? `<div class="table-wrap"><table class="grid">${head}<tbody>${top.map(row).join('')}</tbody></table></div>
         ${rest.length ? `<details class="items-more" data-items-more="${esc(c.id)}"${itemMoreOpen.has(c.id) || q ? ' open' : ''}><summary>나머지 품목 ${rest.length}개 펼치기 (가나다순)</summary><div class="table-wrap"><table class="grid">${head}<tbody>${rest.map(row).join('')}</tbody></table></div></details>` : ''}`
@@ -726,10 +731,14 @@ const FREE_MAIL = ['gmail.com','naver.com','daum.net','hanmail.net','nate.com','
 const kwMemo = new Map();                                                    // 같은 검색어 문자열은 한 번만 나눔 (메일 업체 알아보기가 자주 부름, 11/13 f)
 function kwList(c){ const k = String(c.keyword || ''); let v = kwMemo.get(k); if(!v){ v = k.split(/[,;\n]/).map(x => x.trim().toLowerCase()).filter(Boolean); if(kwMemo.size > 2000) kwMemo.clear(); kwMemo.set(k, v); } return v.slice(); }
 function primaryKw(c){const k = kwList(c); return (k.find(x => x.startsWith('@')) || k[0] || c.name || '').trim();}
-function nameKey(s){return String(s || '').replace(/\(예시\)|주식회사|유한회사|\(주\)|\(유\)|㈜/g, '').replace(/\b(co\.?,?\s*ltd\.?|corp(oration)?\.?|inc\.?|ltd\.?|limited)\b/gi, '').replace(/\(.*?\)/g, '').replace(/[.,]+$/, '').trim().toLowerCase();}
+const nameKeyMemo = new Map();
+function nameKey(s){ s = String(s || ''); let v = nameKeyMemo.get(s); if(v === undefined){ v = nameKey0(s); if(nameKeyMemo.size > 5000) nameKeyMemo.clear(); nameKeyMemo.set(s, v); } return v; }   // 12/09 속도
+function nameKey0(s){return String(s || '').replace(/\(예시\)|주식회사|유한회사|\(주\)|\(유\)|㈜/g, '').replace(/\b(co\.?,?\s*ltd\.?|corp(oration)?\.?|inc\.?|ltd\.?|limited)\b/gi, '').replace(/\(.*?\)/g, '').replace(/[.,]+$/, '').trim().toLowerCase();}
+const hasWordRe = new Map();
 function hasWord(text, w){
-  const e = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]*');
-  return new RegExp(`(^|[^가-힣a-z0-9])${e}($|[^가-힣a-z0-9])`).test(text);
+  let re = hasWordRe.get(w);
+  if(!re){ const e = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]*'); re = new RegExp(`(^|[^가-힣a-z0-9])${e}($|[^가-힣a-z0-9])`); if(hasWordRe.size > 5000) hasWordRe.clear(); hasWordRe.set(w, re); }   // 12/09 속도: 정규식 한 번만
+  return re.test(text);
 }
 function nameHit(text, compact, w){
   if(!w || w.length < 2) return false;
@@ -760,19 +769,27 @@ function aliasMap(){
 }
 function findClient(text){ const b = clientCands(text); return b.length === 1 ? b[0] : null; }
 /* 가장 높은 순위에서 똑같이 걸린 업체들 (하나면 그 업체, 둘 이상이면 findClient는 정하지 않음 — 메일 업체 추정이 이 안에서 고름, 11/13 f) */
+let ccMemo = {k:'', v:[]};
+function ccPre(){
+  const k = tickKey(); if(ccMemo.k === k) return ccMemo.v;
+  const v = db.clients.map(c => {
+    const kws = kwList(c), nk = nameKey(c.name);
+    return {c, doms:kws.filter(x => x.startsWith('@') && !FREE_MAIL.includes(x.slice(1))),
+      mails:confirmedContacts(c).map(p => String(p.email || '').toLowerCase().trim()).filter(e => e.includes('@')),   // 11/16 A4: 확정 담당자만 — 공용 메일이어도 주소 전체가 같으면 인정
+      names:[...kws.filter(x => !x.startsWith('@')), ...(c.aliases || []).map(a => String(a).toLowerCase().trim()).filter(a => a.length >= 2)],
+      nk, alt:nk.replace(/\s*(코리아|korea)$/i, '').trim(), al:clientAlias(c)};   // '티디에프코리아' → '티디에프'(3글자 이상)
+  });
+  ccMemo = {k, v}; return v;
+}
 function clientCands(text){
   const t = String(text || '').toLowerCase(), compact = t.replace(/[\s_-]+/g, '');
   const addrs = t.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) || [];
   const tiers = [[], [], []];
-  db.clients.forEach(c => {
-    const kws = kwList(c), doms = kws.filter(k => k.startsWith('@') && !FREE_MAIL.includes(k.slice(1)));
-    const mails = confirmedContacts(c).map(p => String(p.email || '').toLowerCase().trim()).filter(e => e.includes('@'));   // 11/16 A4: 확정 담당자만   // 담당자 주소는 공용 메일(naver·kita.net 등)이어도 주소 전체가 같으면 인정 (11/11 c)
+  ccPre().forEach(({c, doms, mails, names, nk, alt, al}) => {   // 12/09 속도: 업체별 검색어·주소·이름은 한 번 그리는 동안 한 번만 계산
     const m1 = Math.max(0, ...mails.filter(e => addrs.includes(e)).map(e => e.length), ...doms.filter(d => addrs.some(a => a.endsWith(d)) || t.includes(d)).map(d => d.length));
     if(m1) return tiers[0].push([c, m1]);
-    const m2 = Math.max(0, ...[...kws.filter(k => !k.startsWith('@')), ...(c.aliases || []).map(a => String(a).toLowerCase().trim()).filter(a => a.length >= 2)].filter(k => nameHit(t, compact, k)).map(k => k.length));   // 11/17 별칭(영문 상호·약칭)도 이름 검색어처럼
+    const m2 = Math.max(0, ...names.filter(k => nameHit(t, compact, k)).map(k => k.length));   // 11/17 별칭(영문 상호·약칭)도 이름 검색어처럼
     if(m2) return tiers[1].push([c, m2]);
-    const nk = nameKey(c.name), alt = nk.replace(/\s*(코리아|korea)$/i, '').trim();   // '티디에프코리아' → '티디에프'처럼 '코리아'를 뺀 약칭도 인정(3글자 이상)
-    const al = clientAlias(c);
     if(nameHit(t, compact, nk)) tiers[2].push([c, nk.length]);
     else if(alt !== nk && alt.replace(/\s/g, '').length >= 3 && nameHit(t, compact, alt)) tiers[2].push([c, alt.length]);
     else if(al && nameHit(t, compact, al)) tiers[2].push([c, al.length]);

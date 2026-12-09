@@ -773,3 +773,24 @@ table.rate-edit input,table.rate-edit select{width:100%;min-width:5rem}
 .status.reply{background:var(--chip);color:var(--settle);border:1px solid var(--settle)}
 .rec.b-reply{border-left:4px solid var(--settle);padding-left:.6rem}
 .band-dot.reply{background:var(--settle)}
+/* 12/09 주간 업무일지·일정·휴가 */
+.wk-sum{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0 1rem}
+.wk-sum div{border:1px solid var(--line);border-radius:8px;padding:.35rem .8rem;min-width:6.5rem;background:var(--surface)}
+.wk-sum b{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums}
+.wk-sum span{font-size:.8rem;color:var(--muted)}
+.wk-sec{margin-top:1rem}
+.wk-fix li{margin:.35rem 0}
+#wkMemo{width:100%}
+.cal{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:.6rem 0 1rem;background:var(--surface)}
+.cal-h,.cal-g{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.cal-g{grid-auto-rows:minmax(5.2rem,auto);align-items:stretch}
+.cal-h span{padding:.3rem .5rem;font-size:.8rem;color:var(--muted);border-bottom:1px solid var(--line)}
+.cal-d{align-self:stretch;min-height:5.2rem;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:.2rem .3rem;display:flex;flex-direction:column;gap:.15rem}
+.cal-d.out{opacity:.45}.cal-d.we{background:var(--chip)}
+.cal-d.cal-today .cal-n{background:var(--accent);color:var(--accent-ink);border-radius:999px;padding:0 .35rem}
+.cal-n{font-size:.78rem;align-self:flex-start}
+.cal-lv{font-size:.72rem;text-align:left;border:0;border-radius:4px;padding:.05rem .3rem;background:var(--chip);color:inherit;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-lv.k-0,.cal-lv.k-1,.cal-lv.k-2,.cal-lv.k-3,.cal-lv.k-4{background:#e3eefc;color:#1d4f91}
+.cal-lv.k-5,.cal-lv.k-6{background:#fbe4e4;color:#8a2525}
+.cal-lv.k-7,.cal-lv.k-8{background:#e6f4ea;color:#1f6b3a}
+@media print{.cpanel-bar,.wk-fix .btn-row,[data-wk-memo],.client-act button{display:none!important}}

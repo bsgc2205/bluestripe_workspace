@@ -344,9 +344,9 @@ function clientListFwdHTML(){
 /* ---------- 자동 처리 점검 (11/14 P2) ----------
    자동 접수·업체 추정이 맞았는지 주별로 본다. 근거: 기록(자동 접수 태그·이력의 '업체 추정'·'업체 A → B' 변경), db.autoLog(접수 취소·참고 메일 사용·화주로 옮김). */
 function autoLog(kind, n = 1, extra){ db.autoLog = [...(db.autoLog || []), {at:nowIso(), kind, n, ...(extra || {})}].slice(-800); }
-function weekKey(iso){ const d = new Date(String(iso || '').slice(0, 10) + 'T00:00:00'); if(isNaN(d)) return ''; const w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return d.toISOString().slice(0, 10); }
+function weekKey(iso){ const s = String(iso || '').slice(0, 10), d = new Date(s + 'T00:00:00Z'); if(isNaN(d)) return ''; return addPeriod(s, -((d.getUTCDay() + 6) % 7), 'd'); }   // 12/09: 월요일(한국 날짜 그대로 — 예전엔 UTC로 바꾸며 하루 밀림)
 function autoCheckRows(weeks = 6){
-  const ks = []; { const d = new Date(today() + 'T00:00:00'); const w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); for(let i = 0; i < weeks; i++){ ks.push(d.toISOString().slice(0, 10)); d.setDate(d.getDate() - 7); } }
+  const ks = []; { const m0 = weekKey(today()); for(let i = 0; i < weeks; i++) ks.push(addPeriod(m0, -7 * i, 'd')); }
   const row = k => ({k, intake:0, infer:0, moved:0, inferBad:0, undo:0, refUsed:0, merged:0});
   const R = new Map(ks.map(k => [k, row(k)]));
   db.records.filter(r => (r.tags || []).includes('자동접수')).forEach(r => {

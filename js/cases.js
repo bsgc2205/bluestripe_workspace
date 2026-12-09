@@ -409,8 +409,28 @@ function ftaIssueTag(r){
   tg.push(o ? '기관발급' : '자율발급'); addHist(r, `원산지증명 ${o ? '기관발급' : '자율발급'} 표시(제목·메일 단서)`); r.updatedAt = nowIso();
   return true;
 }
+/* 12/09 문의(상담) 자동 종결: '회신 완료' 상태(우리 답장이 마지막)로 30일 동안 추가 질의가 없으면 완료 — 되돌리기는 다른 자동 완료와 같음(r.autoDone).
+   그 뒤 같은 대화로 새 메일이 오면 메일 연결이 기존처럼 새 기록·확인함으로 올림 */
+const INQ_CLOSE_DAYS = 30;
+function inqAutoClose(r){
+  if(r.status === '완료' || r.autoDoneOff || typeof replyState !== 'function') return false;
+  const rs = replyState(r); if(!rs || rs.k !== 'replied') return false;
+  const d = String(rs.at).slice(0, 10); if(daysLeft(d) > -INQ_CLOSE_DAYS) return false;
+  if((r.deadlines || []).some(x => !x.done)) return false;
+  r.status = '완료'; r.date = d;
+  const reason = `문의 회신 완료 ${d} 뒤 ${INQ_CLOSE_DAYS}일 동안 추가 질의 없음`;
+  r.autoDone = {at:nowIso(), reason}; addHist(r, '자동 완료: ' + reason);
+  if(!String(r.summary || '').trim()) r.summary = `[자동 완료] ${reason}`;
+  r.updatedAt = nowIso();
+  return true;
+}
 function evalStages(){
   let n = 0, done = 0, ck = 0;
+  db.records.filter(r => r.status === '완료' && r.autoDone && /^문의 회신 완료/.test(r.autoDone.reason || '')).forEach(r => {   // 12/09: 자동 종결 뒤 추가 질의가 오면 다시 진행 중으로
+    const d = m => String(m.date || '').replace(' ', 'T'), lo = (r.mails || []).filter(m => isOwn(m.from)).map(d).sort().slice(-1)[0] || '';   // 마지막 우리 답장보다 뒤에 받은 메일(늦게 들어온 메일도)
+    const nw = (r.mails || []).filter(m => !isOwn(m.from) && d(m) > lo).sort((x, y) => d(x) < d(y) ? 1 : -1)[0];
+    if(nw){ r.status = '진행중'; r.date = ''; delete r.autoDone; addHist(r, `다시 진행: 자동 종결 뒤 추가 질의 메일 (${String(nw.date).slice(0, 10)} ${nw.subject || ''})`); r.updatedAt = nowIso(); n++; }
+  });
   db.records.filter(r => r.status !== '완료' && r.status !== '보류').forEach(r => {
     const m = (r.mails || []).filter(settleMail).slice(-1)[0];
     if(m && setStage(r, 'settle', m.date, `메일: ${m.subject}`, 'ok', {mail:m.id})) n++;
@@ -419,6 +439,7 @@ function evalStages(){
       if(hd) retypeRecord(r, hd === 'E' ? '수출신고' : '수입통관', declIO(r) ? '신고번호 끝자리' : '필증 송부 메일');
     }
     if(r.type === 'FTA 원산지증명') ftaIssueTag(r);
+    if(inqAutoClose(r)){ done++; return; }
     if(autoChecklist(r)) ck++;
     if(autoComplete(r)) done++;
   });

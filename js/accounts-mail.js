@@ -676,7 +676,10 @@ function mailPeers(m){
   return (!isOwn(m.from) || m.fwdFrom) ? pick(m.fwdFrom || m.from).slice(0, 1) : pick(m.to).slice(0, 2);
 }
 let mxMemo = {stamp:'', v:null}, mcMemo = {sig:'', src:null, m:new Map()};
+let mxKey = '';
 function mailIdx(){
+  if(mxMemo.v && mxMemo.src === mailCache && (mxHold || mxKey === tickKey() + '|' + (mailCache ? mailCache.length : -1))) return mxMemo.v;   // 12/09 속도: 한 번 그리는 동안·붙잡는 동안은 다시 셈하지 않음
+  mxKey = tickKey() + '|' + (mailCache ? mailCache.length : -1);
   const stamp = [mailCache ? mailCache.length : -1, db.records.length, db.records.reduce((n, r) => n + (r.mails || []).length + (r.clientId ? r.clientId.length : 0), 0), db.clients.length, db.clients.map(c => (c.keyword || '') + (c.contacts || []).length).join('').length, Object.keys(db.mailClient || {}).length].join('|');
   if(mxMemo.v && mxMemo.src === mailCache && (mxMemo.stamp === stamp || mxHold)) return mxMemo.v;
   const logi = new Set((db.contacts || []).map(p => (String(p.email || '').toLowerCase().split('@')[1] || '').trim()).filter(Boolean));

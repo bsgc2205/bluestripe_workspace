@@ -87,6 +87,10 @@ function typeList(sel){const t = [...db.settings.taskTypes]; if(sel && !t.includ
 /* 12/09 업체 이름 찾기: ㈜·(주)·주식회사·유한회사·Co., Ltd. 같은 법인 표기를 빼고 비교·정렬 */
 const CORP_MARK = /㈜|㈕|\(\s*(주|유|합|사|재)\s*\)|주식\s*회사|유한\s*(책임\s*)?회사|합자\s*회사|합명\s*회사|농업\s*회사\s*법인|(?<![a-z])(co\.?\s*,?\s*ltd\.?|ltd\.?|inc\.?|corp(oration)?\.?|company|limited|llc|gmbh)(?![a-z])/gi;
 function clientKey(name){ return String(name || '').replace(CORP_MARK, ' ').replace(/[\s()\[\].,·\-_&'"]/g, '').toLowerCase(); }
+/* 12/09 속도: 같은 동기 실행(한 번 그리기) 안에서는 값을 다시 계산하지 않도록 쓰는 번호 — 다음 마이크로태스크에서 바뀜 */
+let tickN = 0, tickQ = false;
+function tickNo(){ if(!tickQ){ tickQ = true; Promise.resolve().then(() => { tickN++; tickQ = false; }); } return tickN; }
+function tickKey(){ return tickNo() + '|' + ((db && db.meta && db.meta.updatedAt) || '') + '|' + (db ? db.clients.length + ':' + db.records.length : ''); }
 function sortedClients(){return [...db.clients].sort((a,b) => clientKey(a.name).localeCompare(clientKey(b.name),'ko') || a.name.localeCompare(b.name,'ko'));}
 function won(n){return (n||0).toLocaleString('ko-KR') + '원';}
 function toast(msg){const el = $('#toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3600);}

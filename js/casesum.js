@@ -9,7 +9,8 @@
 const WAIT_PARTY = {client:'화주(업체)', fwd:'포워더·선사', agency:'요건기관·검사', customs:'세관', internal:'우리(내부)', etc:'기타'};
 const mmdd = s => String(s || '').slice(5, 10).replace('-', '/');
 /* 이력 시각(UTC 'Z')을 메일과 같은 한국 시각 'YYYY-MM-DDTHH:MM'으로 */
-const kst = at => /Z$|[+-]\d\d:\d\d$/.test(String(at || '')) ? new Date(at).toLocaleString('sv-SE', {timeZone:'Asia/Seoul'}).replace(' ', 'T').slice(0, 16) : String(at || '').replace(' ', 'T');
+const kstMemo = new Map();   // 12/09 속도: toLocaleString은 비쌈 — 같은 시각은 한 번만
+const kst = at => { const k = String(at || ''); let v = kstMemo.get(k); if(v === undefined){ v = /Z$|[+-]\d\d:\d\d$/.test(k) ? new Date(k).toLocaleString('sv-SE', {timeZone:'Asia/Seoul'}).replace(' ', 'T').slice(0, 16) : k.replace(' ', 'T'); if(kstMemo.size > 20000) kstMemo.clear(); kstMemo.set(k, v); } return v; };
 
 /* ---- 12/09 문의 회신 상태 ----
    신고 업무가 아닌 문의 기록(상담 유형, 또는 제목·첫 메일 제목에 문의·질의·검토 요청 등 — 신고번호·필증·수리 근거가 없는 것)은

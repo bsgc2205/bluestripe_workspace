@@ -9,7 +9,7 @@ const NAV = [
   {k:'cases', go:'active', tabs:[['active', '진행 중'], ['check', '확인함'], ['mail', 'customs@ 메일']]},
   {k:'clients', go:'clientlist', tabs:[['clientlist', '거래업체 리스트'], ['contacts', '연락처']]},
   {k:'docs', go:'manual', tabs:[['manual', '업무 매뉴얼'], ['inquiries', '세관 질의 DB'], ['itemdb', '품목 DB'], ['library', '자료실'], ['tools', '도구']]},
-  {k:'admin', go:'report', tabs:[['report', '월간 리포트'], ['rates', '수수료 요율표'], ['inbox', '자동 수집'], ['status', '수집 상태'], ['accounts', '계정 관리']]}
+  {k:'admin', go:'weekly', tabs:[['weekly', '주간 업무일지'], ['calendar', '일정·휴가'], ['report', '월간 리포트'], ['rates', '수수료 요율표'], ['inbox', '자동 수집'], ['status', '수집 상태'], ['accounts', '계정 관리']]}
 ];
 const TOOL_ROUTES = ['fee', 'quote', 'bl'];
 function navOf(name){
@@ -117,7 +117,7 @@ const BTN = {
 function checkGroups(){
   const g = [], later = [];
   if(mailCache){
-    const th = mailThreadsList().map(t => ({t, f:threadFlags(t)})).filter(x => !x.f.old && !x.f.ref);   // 참고 메일(반송·세금계산서·내역서·견적)은 뺌 (11/13 f)
+    const th = mailThreadsList().map(t => ({t, f:threadFlags(t)})).filter(x => !x.f.old && !x.f.ref && threadKind(x.t) !== 'review');   // 참고 메일(반송·세금계산서·내역서·견적)은 뺌 (11/13 f) · 12/09: 검토 문의는 '문의 회신' 묶음에서만
     const nocl = th.filter(x => !x.f.client), unl = th.filter(x => x.f.client && (x.f.request || x.f.ageH >= OVERDUE_H));
     if(unl.length) g.push({k:'mail', s:'연결 안 된 메일', title:'기록과 연결 안 된 메일 대화', why:'새 의뢰 후보이거나 24시간 넘게 연결이 안 된 대화', rows:unl.map(({t, f}) => ({key:'mail:' + t.key, t1:t.last.subject || '(제목 없음)', t2:`${f.client.name}${f.how && f.how !== 'manual' ? '(추정)' : ''} · ${t.ms.length}통 · ${Math.floor(f.ageH / 24) ? Math.floor(f.ageH / 24) + '일' : Math.floor(f.ageH) + '시간'} 전${f.request ? ' · 새 의뢰 후보' : ''}`, lvl:f.request ? 'act' : 'chk',
       acts:BTN.ok(`data-mail-make="${esc(t.key)}"`, '업무 시작') + BTN.link(`data-mail-attach="${esc(t.key)}"`, '기록에 붙이기') + BTN.later('mail:' + t.key) + BTN.no(`data-mail-ignore="${esc(t.key)}"`)}))});
@@ -263,7 +263,7 @@ function caseToolLinks(r){
 }
 
 /* ---- 화면 그리기에 끼우기 ---- */
-const NAV_VIEWS = {check:() => viewCheck(), status:() => viewStatus(), tools:() => viewTools(), library:() => viewLibrary(), rates:() => viewRates()};   // 12/09 자료실·요율표   // 11/20: 나중에 덮어쓴 viewStatus(모든 PC·자동 처리 PC)도 보이게 — 예전엔 처음 함수가 고정돼 '모든 PC' 칸이 안 나왔음
+const NAV_VIEWS = {check:() => viewCheck(), status:() => viewStatus(), tools:() => viewTools(), library:() => viewLibrary(), rates:() => viewRates(), weekly:() => viewWeekly(), calendar:() => viewCalendar()};   // 12/09 자료실·요율표   // 11/20: 나중에 덮어쓴 viewStatus(모든 PC·자동 처리 PC)도 보이게 — 예전엔 처음 함수가 고정돼 '모든 PC' 칸이 안 나왔음
 const renderViewBase4 = renderView;
 renderView = function(){
   const v = $('#view');
