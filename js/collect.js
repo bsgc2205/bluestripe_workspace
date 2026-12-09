@@ -13,7 +13,7 @@ function caseFromItems(c, group){
   const mail = group.find(x => x.mail) ? group.find(x => x.mail).mail : null;
   const links = [...new Set([...group.map(x => x.link), mail && mail.link].filter(u => safeUrl(u)))];
   return {
-    id:uid(), clientId:c.id, type: f.kind === '수출' ? '수출신고' : f.kind === '수입' ? '수입통관' : /FTA/.test(f.kind) ? 'FTA원산지' : '기타', status:'완료',
+    id:uid(), clientId:c.id, type: f.kind === '수출' ? '수출신고' : f.kind === '수입' ? '수입통관' : /FTA/.test(f.kind) ? (FTA_POST_RE.test(f.kind + ' ' + (f.name || '')) ? 'FTA 사후적용' : 'FTA 원산지증명') : '기타', status:'완료',
     startDate: f.created, date: group.map(x => x.created).sort().slice(-1)[0],
     bl: f.bl || '', refNo: f.declNo || '', fee:null, itemId:'',
     title: ['수입','수출'].includes(f.kind) ? `[${f.kind}] ${f.bl || f.declNo || f.name.replace(/\.[^.]+$/, '')}` : `[${f.kind}] 자료 갱신 ${group.length}건 (${today()})`,

@@ -86,7 +86,7 @@ function nextAction(r){
     if(!st.accept) return a('수출신고 수리 확인');
     const es = exportState(r); if(es && es.act) return a(es.act);          // 11/16: 선적 일정·후속 처리 기준
   } else if(!st.customs) return a((r.unipass || {}).cleared ? '납부·반출 확인' : '수리 확인');
-  if(!st.settle && settleMode(r) === 'each') return a('정산서(청구서) 발송');
+  if(!st.settle && settleMode(r) !== 'monthly') return a('정산서(청구서) 발송');
   return a('완료 처리');
 }
 
@@ -272,6 +272,31 @@ function importState(r){
 function ioState(r){ return exportState(r) || importState(r); }
 function ioLine(r){ const s = ioState(r); return s ? s.t + (s.blk.length ? ' · ' + s.blk.join(' · ') : '') : ''; }
 function exportLine(r){ const es = exportState(r); return es ? es.t + (es.blk.length ? ' · ' + es.blk.join(' · ') : '') : ''; }
+/* 12/09 입항(예정)일 ETA: 수입은 UNI-PASS 화물진행정보의 입항일자로 자동(메일 제목 ETA보다 우선). 바뀌면 이력 */
+function setEta(r, eta, src){
+  r.ship = r.ship || {};
+  if((r.ship.eta || '') === (eta || '')) return false;
+  addHist(r, `입항(예정)일 ${r.ship.eta ? `${r.ship.eta} → ` : ''}${eta} (${src})`);
+  r.ship = {...r.ship, eta, etaSrc:src, etaAt:nowIso()}; r.updatedAt = nowIso();
+  return true;
+}
+/* 오늘 할 일 'ETD·ETA 임박': 진행 중 수입(통관 전, 입항 예정·막 입항)·수출(선적 전)의 일정이 2일 전 ~ 7일 뒤 */
+function etaRows(){
+  const lo = addPeriod(today(), -2, 'd'), hi = addPeriod(today(), 7, 'd'), out = [];
+  db.records.forEach(r => {
+    if(r.status === '완료' || r.status === '보류') return;
+    const s = r.ship || {}, st = stageOf(r);
+    if(isImp(r) && s.eta && !st.customs && s.eta >= lo && s.eta <= hi) out.push({r, k:'ETA', d:s.eta, arrived:(r.unipass || {}).arrived || s.eta < today()});
+    else if(isExp(r) && s.etd && !st.customs && s.etd >= lo && s.etd <= hi) out.push({r, k:'ETD', d:s.etd, arrived:s.etd < today()});
+  });
+  return out.sort((a, b) => a.d.localeCompare(b.d));
+}
+function etaBoxHTML(){
+  const L = etaRows();
+  if(!L.length) return '';
+  const dd = d => { const n = daysLeft(d); return n === 0 ? '오늘' : n > 0 ? `D-${n}` : `${-n}일 지남`; };
+  return `<details class="eta-box" open><summary>ETD·ETA 임박 <span class="cnt">${L.length}</span> <span class="hint">7일 안 · 수입 입항일은 UNI-PASS 자동</span></summary><ul class="plain">${L.slice(0, 12).map(x => `<li><span class="eta-d ${daysLeft(x.d) <= 1 ? 'soon' : ''}">${x.k} ${esc(x.d.slice(5))} · ${dd(x.d)}</span> <button class="linkish" data-edit-rec="${esc(x.r.id)}">${esc(clientName(x.r.clientId))} · ${esc(x.r.title)}</button>${x.r.bl ? ` <span class="hint">${esc(x.r.bl)}</span>` : ''}${x.k === 'ETA' && x.arrived ? ' <span class="tag how sure">입항</span>' : ''}</li>`).join('')}</ul>${L.length > 12 ? `<p class="hint">외 ${L.length - 12}건</p>` : ''}</details>`;
+}
 function setEtd(r, etd){
   r.ship = r.ship || {};
   if((r.ship.etd || '') === (etd || '')) return false;

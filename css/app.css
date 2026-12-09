@@ -744,3 +744,28 @@ tr.is-new td{background:var(--stamp-bg)}
 .rec-sum-line{margin:.5rem 0 .25rem;font-size:.88rem;color:var(--muted)}
 .rec-sum-line .sp-n{color:var(--stamp)}
 @media (min-width:861px){.client-grid.hist-first{grid-template-columns:minmax(0,6fr) minmax(0,5fr)}}   /* 11/22 d 업무 히스토리(넓게) · 처리 절차, 좁은 화면은 위아래(히스토리 먼저) */
+/* 12/09 업무 흐름·대표 메일 */
+.flow-row{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem;margin:.4rem 0 .15rem;font-size:.76rem}
+.flow-row .fl{border:1px solid var(--line);border-radius:999px;padding:.06rem .5rem;color:var(--muted)}
+.flow-row .fl.ok{color:var(--accent);border-color:var(--accent)}
+.flow-row .fl.cur{color:var(--chk);border-color:var(--chk);font-weight:700}
+.flow-row .fl.cur.part{border-style:dashed}
+.flow-row .fl.skip{opacity:.45;text-decoration:line-through}
+.flow-row .fl-arr{font-style:normal;color:var(--muted)}
+.pin-mail{margin:.3rem 0;font-size:.85rem}
+.rec-mails li.pinned{background:var(--chip)}
+.ms-tools{margin:.2rem 0;text-align:right}
+input.cpk-q{display:block;width:100%;max-width:22rem;margin:.15rem 0 .25rem;font-size:.85rem;padding:.25rem .5rem}
+td input.cpk-q,.btn-row input.cpk-q,.w-act input.cpk-q{display:inline-block;width:9rem;margin:0 .25rem 0 0}
+.eta-box{margin:.6rem 0;border:1px solid var(--line);border-radius:8px;padding:.35rem .8rem;background:var(--surface)}
+.eta-box summary{cursor:pointer;font-weight:600}
+.eta-box li{margin:.2rem 0;font-size:.88rem}
+.eta-d{display:inline-block;min-width:9.5rem;font-variant-numeric:tabular-nums;color:var(--muted)}
+.eta-d.soon{color:var(--chk);font-weight:700}
+dl.terms{display:grid;grid-template-columns:9rem 1fr;gap:.35rem .8rem;margin:.5rem 0}
+dl.terms dt{color:var(--muted);font-size:.85rem}
+dl.terms dd{margin:0}
+dl.terms dd.warn{color:var(--stamp)}
+.terms-caution{margin:.3rem 0}
+.tag.warn{color:var(--stamp);border-color:var(--stamp)}
+table.rate-edit input,table.rate-edit select{width:100%;min-width:5rem}

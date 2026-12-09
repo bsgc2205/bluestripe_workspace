@@ -1,6 +1,6 @@
 'use strict';
 /* ---------- events ---------- */
-const CLICK_SEL = '[data-cpanel],[data-type-set],[data-type-ok],[data-exp-f],[data-ship-set],[data-dl-ext],[data-pay-set],[data-cc-ok],[data-kw-del],[data-proc-page],[data-home-tab],[data-home-page],[data-act-page],[data-chk-later],[data-chk-unlater],[data-chk-tab],[data-chk-page],[data-mail-unignore],[data-pend-undrop],[data-conf-ok],[data-conf-theirs],[data-mail-mv],[data-file-mv],[data-pend-rec],[data-rdup-merge],[data-rdup-swap],[data-rdup-no],[data-rdup-undo],[data-bill-set],[data-fwd-move],[data-clist-fwd],[data-act-more],[data-crec-more],[data-client-dup],[data-client-unmerge],[data-dl-done],[data-today-mine],[data-amode],[data-asort],[data-man-scope],[data-mail-audit],[data-ext-items],[data-ext-all],[data-api-ping],[data-law-check],[data-alert-done],[data-alert-all],[data-man-open],[data-kc-check],[data-sim-copy],[data-inq-new],[data-inq-edit],[data-inq-rec],[data-inq-topic],[data-inq-hs],[data-req-badge],[data-pp-apply],[data-pp-drop],[data-man-draft],[data-man-review],[data-man-print],[data-mail-old-clear],[data-mail-backfill],[data-unstage],[data-stage],[data-intake-undo],[data-client-ext],[data-undo-auto],[data-copy-case],[data-sug],[data-sug-off],[data-mine],[data-mail-attach],[data-collect-now],[data-pend-apply],[data-pend-drop],[data-bl-q],[data-biz-import],[data-scan],[data-cc-del],[data-contact-new],[data-contact-edit],[data-contact-cat],[data-fee-new],[data-fee-edit],[data-fee-copy],[data-bl-go],[data-bl-cargo],[data-acct-new],[data-acct-edit],[data-letter],[data-go],[data-new-rec],[data-edit-rec],[data-complete],[data-reflect],[data-new-proc],[data-edit-proc],[data-start-proc],[data-new-client],[data-edit-client],[data-new-item],[data-edit-item],[data-chip],[data-month],[data-csv],[data-mail-load],[data-mail-make],[data-mail-ignore],[data-mail-client],[data-mail-to],[data-open-data],.rec-sum';
+const CLICK_SEL = '[data-lib-edit],[data-lib-cat],[data-terms-edit],[data-poa-edit],[data-rates-edit],[data-cc-edit],[data-mail-sort],[data-mail-pin],[data-intake-redo],[data-cpanel],[data-type-set],[data-type-ok],[data-exp-f],[data-ship-set],[data-dl-ext],[data-pay-set],[data-cc-ok],[data-kw-del],[data-proc-page],[data-home-tab],[data-home-page],[data-act-page],[data-chk-later],[data-chk-unlater],[data-chk-tab],[data-chk-page],[data-mail-unignore],[data-pend-undrop],[data-conf-ok],[data-conf-theirs],[data-mail-mv],[data-file-mv],[data-pend-rec],[data-rdup-merge],[data-rdup-swap],[data-rdup-no],[data-rdup-undo],[data-bill-set],[data-fwd-move],[data-clist-fwd],[data-act-more],[data-crec-more],[data-client-dup],[data-client-unmerge],[data-dl-done],[data-today-mine],[data-amode],[data-asort],[data-man-scope],[data-mail-audit],[data-ext-items],[data-ext-all],[data-api-ping],[data-law-check],[data-alert-done],[data-alert-all],[data-man-open],[data-kc-check],[data-sim-copy],[data-inq-new],[data-inq-edit],[data-inq-rec],[data-inq-topic],[data-inq-hs],[data-req-badge],[data-pp-apply],[data-pp-drop],[data-man-draft],[data-man-review],[data-man-print],[data-mail-old-clear],[data-mail-backfill],[data-unstage],[data-stage],[data-intake-undo],[data-client-ext],[data-undo-auto],[data-copy-case],[data-sug],[data-sug-off],[data-mine],[data-mail-attach],[data-collect-now],[data-pend-apply],[data-pend-drop],[data-bl-q],[data-biz-import],[data-scan],[data-cc-del],[data-contact-new],[data-contact-edit],[data-contact-cat],[data-fee-new],[data-fee-edit],[data-fee-copy],[data-bl-go],[data-bl-cargo],[data-acct-new],[data-acct-edit],[data-letter],[data-go],[data-new-rec],[data-edit-rec],[data-complete],[data-reflect],[data-new-proc],[data-edit-proc],[data-start-proc],[data-new-client],[data-edit-client],[data-new-item],[data-edit-item],[data-chip],[data-month],[data-csv],[data-mail-load],[data-mail-make],[data-mail-ignore],[data-mail-client],[data-mail-to],[data-open-data],.rec-sum';
 document.addEventListener('click', e => { if(e.target.closest('summary button, summary a')) e.preventDefault(); }, true);
 document.addEventListener('change', e => { if(e.target && e.target.tagName === 'SELECT') e.target.dataset.touched = '1'; }, true);   // 다시 그려도 사람이 고른 값 유지 (11/15 b)   // 11/15: 행 요약 안의 버튼은 펼치기와 따로
 document.addEventListener('click', e => {
@@ -63,11 +63,22 @@ document.addEventListener('click', e => {
   if('chkUnlater' in d){if(db.checkLater) delete db.checkLater[d.chkUnlater]; commit(); return;}
   if('chkTab' in d){checkTab = d.chkTab; checkPage = 0; renderView(); return;}
   if('chkPage' in d){checkPage = Math.max(0, Number(d.chkPage)); renderView(); window.scrollTo(0, 0); return;}
+  if('libEdit' in d){ openLib(d.libEdit ? (db.library || []).find(x => x.id === d.libEdit) : null); return; }   // 12/09 자료실·위임장·거래 조건·요율
+  if('libCat' in d){ libCat = d.libCat; renderView(); return; }
+  if('termsEdit' in d){ const c = db.clients.find(x => x.id === d.termsEdit); if(c) openClientTerms(c); return; }
+  if('poaEdit' in d){ const [cid, pid] = d.poaEdit.split('|'), c = db.clients.find(x => x.id === cid); if(c) openPoa(c, pid ? (c.poa || []).find(x => x.id === pid) : null); return; }
+  if('ratesEdit' in d){ if(!isAdmin()){ toast('요율은 관리자만 고칠 수 있습니다.'); return; } const c = d.ratesEdit ? db.clients.find(x => x.id === d.ratesEdit) : null;
+    if(c) openRateRows(`${c.name} 수수료 요율`, c.rates || [], rows => { c.rates = rows; c.ratesAt = nowIso(); c.updatedAt = nowIso(); });
+    else openRateRows('표준 수수료 요율', (db.rateTable || {}).rows || [], rows => { db.rateTable = {rows, at:nowIso(), by:me ? me.id : ''}; }); return; }
+  if('mailSort' in d){ try{ localStorage.setItem('bsgc-mailsort', mailSortNew() ? 'old' : 'new'); }catch(e){} renderView(); return; }   // 12/09
+  if('mailPin' in d){ const [rid, mid] = d.mailPin.split('|'), r = findRec(rid); if(r){ const on = r.pinMail !== mid; if(on) r.pinMail = mid; else delete r.pinMail; addHist(r, on ? `대표 메일 고정: ${((r.mails || []).find(m => m.id === mid) || {}).subject || ''}` : '대표 메일 고정 해제'); r.updatedAt = nowIso(); commit(); } return; }
+  if('intakeRedo' in d){ const x = (db.intakeUndone || []).find(z => z.id === d.intakeRedo); if(x){ const ids = new Set(x.mails); db.mailSeen = (db.mailSeen || []).filter(id => !ids.has(id)); db.intakeUndone = db.intakeUndone.filter(z => z !== x); commit(); toast('메일을 접수 전으로 돌렸습니다. 확인함 ‘미연결 메일’에서 새로 접수하거나 다른 기록에 붙이세요(자동 접수는 다시 하지 않음).'); } return; }   // 12/09
   if('mailUnignore' in d){const t = threadsOf((mailCache || []).filter(m => (db.mailIgnored || []).includes(m.id))).find(x => x.key === d.mailUnignore); if(t){ const ids = new Set(t.ms.map(m => m.id)); db.mailIgnored = db.mailIgnored.filter(id => !ids.has(id)); db.mailSeen = (db.mailSeen || []).filter(id => !ids.has(id)); commit(); toast('메일을 다시 확인함에 올렸습니다.'); } return;}
   if('blQ' in d){blInline(d.blQ); return;}
   if('bizImport' in d){bizImport(); return;}
   if('scan' in d){scanContacts(d.scan); return;}
-  if('ccDel' in d){const [cid, em] = d.ccDel.split('|'); const c = db.clients.find(x => x.id === cid); if(c){c.contacts = (c.contacts || []).filter(p => p.email !== em); commit();} return;}
+  if('ccDel' in d){const [cid, em] = d.ccDel.split('|'); const c = db.clients.find(x => x.id === cid); if(c && em){c.contacts = (c.contacts || []).filter(p => (p.email || p.id) !== em); commit();} return;}
+  if('ccEdit' in d){ const [cid, k] = d.ccEdit.split('|'); const c = db.clients.find(x => x.id === cid); if(c) openClientContact(c, k ? (c.contacts || []).find(p => (p.email || p.id) === k) : null); return; }   // 12/09
   if('contactNew' in d){openContact(null); return;}
   if('contactEdit' in d){openContact(db.contacts.find(x => x.id === d.contactEdit)); return;}
   if('contactCat' in d){contactCat = d.contactCat; renderView(); return;}
@@ -126,7 +137,7 @@ document.addEventListener('click', e => {
   else if('mailOldClear' in d){const isRef = d.mailOldClear === 'ref', olds = mailThreadsList().filter(t => { const f = threadFlags(t); return isRef ? !f.old && f.ref : f.old; }); if(confirm(`${isRef ? '참고 메일' : '기준일 이전 대화'} ${olds.length}건을 모두 목록에서 뺄까요? 메일 색인에는 그대로 남습니다.`)){ olds.forEach(t => t.ms.forEach(m => seeMail(m.id))); commit(); toast(`${olds.length}건을 정리했습니다.`); }}
   else if('stage' in d){const [rid, k] = d.stage.split('|'), r = findRec(rid); if(r){ setStage(r, k, today(), '직접 표시'); if(k === 'accept') setLoadDue(r, r.stage.accept); if(k === 'customs') (r.deadlines || []).filter(x => x.kind === '수출물품 적재기한').forEach(x => x.done = true); const done = autoComplete(r); commit(); toast(done ? '통관·정산이 모두 확인되어 완료 처리했습니다.' : `${stageName(r, k)}로 표시했습니다.${k === 'accept' ? ' 적재기한(수리일 + 30일)을 등록했습니다.' : ''}`); }}
   else if('clientExt' in d){ const list = d.clientExt === 'all' ? db.clients : db.clients.filter(c => c.id === d.clientExt); toast('업체 정보를 확인하는 중…'); checkClientsExt(list, false); }
-  else if('intakeUndo' in d){const r = findRec(d.intakeUndo); if(r && confirm(`자동 접수된 ‘${r.title}’을(를) 취소할까요? 기록을 지우고, 이 메일 대화는 다시 접수하지 않습니다.`)){ if(typeof autoLog === 'function') autoLog('undo', 1, {how:(r.history || []).some(h => /업체 추정:/.test(h.text || ''))}); db.records = db.records.filter(x => x.id !== r.id); Object.keys(db.mailThreads || {}).forEach(k => { if(db.mailThreads[k] === r.id) delete db.mailThreads[k]; }); (r.mails || []).forEach(m => seeMail(m.id)); db.intakeOff = [...(db.intakeOff || []), ...(r.mails || []).map(m => m.id)].slice(-5000); commit(); toast('자동 접수를 취소했습니다.'); }}
+  else if('intakeUndo' in d){const r = findRec(d.intakeUndo); if(r && confirm(`자동 접수된 ‘${r.title}’을(를) 취소할까요? 기록을 지우고, 이 메일 대화는 다시 접수하지 않습니다.`)){ if(typeof autoLog === 'function') autoLog('undo', 1, {how:(r.history || []).some(h => /업체 추정:/.test(h.text || ''))}); db.records = db.records.filter(x => x.id !== r.id); Object.keys(db.mailThreads || {}).forEach(k => { if(db.mailThreads[k] === r.id) delete db.mailThreads[k]; }); (r.mails || []).forEach(m => seeMail(m.id)); db.intakeOff = [...(db.intakeOff || []), ...(r.mails || []).map(m => m.id)].slice(-5000); db.intakeUndone = [...(db.intakeUndone || []), {id:r.id, title:r.title || '', clientId:r.clientId || '', type:r.type || '', mails:(r.mails || []).map(m => m.id), at:nowIso(), by:me ? me.id : ''}].slice(-300); commit(); toast('자동 접수를 취소했습니다. 잘못 눌렀으면 확인함 › 나중에·제외에서 ‘접수 전으로’를 누르세요.'); }}
   else if('unstage' in d){const [rid, k] = d.unstage.split('|'), r = findRec(rid); const nm = r ? stageName(r, k) : ''; const why = r ? askReason(`‘${r.title}’의 ${nm} 표시를 취소하는${r.autoDone ? '(자동 완료도 함께 되돌림)' : ''}`) : null; if(r && why !== null){ unsetStage(r, k, why); commit(); toast(`${nm} 표시를 취소했습니다.`); }}
   else if('undoAuto' in d){const r = findRec(d.undoAuto); if(r){ undoAuto(r); commit(); toast('진행 중으로 되돌렸습니다. 이 기록은 다시 자동 완료하지 않습니다.'); }}
   else if('openData' in d) openDataMenu();
@@ -247,3 +258,34 @@ $('#gateFile').addEventListener('change', async e => {
 });
 
 boot();
+
+/* ---------- 12/09 업체 고르기 검색: 업체 목록 선택 상자 앞에 검색 칸을 붙임 ----------
+   업체를 고르는 선택 상자(옵션 대부분이 업체)를 화면·창 어디서든 찾아 검색 칸을 붙인다. 이름 일부·별칭·영문명·사업자번호·검색어로 찾고,
+   ㈜·(주)·주식회사 같은 법인 표기는 무시. 치면 목록이 줄고 첫 업체가 골라짐(Enter는 창을 저장하지 않음). */
+function clientPickHay(c){ return [c.name, clientKey(c.name), ...(c.aliases || []), ...(c.aliases || []).map(clientKey), c.bizNo, String(c.bizNo || '').replace(/\D/g, ''), c.keyword, (c.ext || {}).conm, clientKey((c.ext || {}).conm)].filter(Boolean).join(' ').toLowerCase(); }
+function enhanceClientSelect(sel){
+  if(!sel || sel.dataset.cpk || sel.multiple || typeof db === 'undefined' || !db) return;
+  const byId = new Map(db.clients.map(c => [c.id, c])), vals = [...sel.options].map(o => o.value).filter(Boolean);
+  if(vals.length < 6 || vals.filter(v => byId.has(v)).length < vals.length * 0.8) return;
+  sel.dataset.cpk = '1';
+  const all = [...sel.options].map(o => ({v:o.value, t:o.textContent, hay:byId.has(o.value) ? clientPickHay(byId.get(o.value)) : String(o.textContent).toLowerCase()}));
+  const inp = document.createElement('input');
+  inp.type = 'search'; inp.className = 'cpk-q'; inp.placeholder = '업체 찾기 (이름 일부·별칭·사업자번호)'; inp.setAttribute('aria-label', '업체 찾기'); inp.autocomplete = 'off';
+  sel.parentNode.insertBefore(inp, sel);
+  inp.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); sel.focus(); } });
+  inp.addEventListener('input', () => {
+    const q = inp.value.trim().toLowerCase(), qk = clientKey(q), cur = sel.value;
+    const keep = q ? all.filter(x => !x.v || x.hay.includes(q) || (qk && x.hay.includes(qk))) : all;
+    sel.innerHTML = keep.map(x => `<option value="${esc(x.v)}">${esc(x.t)}</option>`).join('');
+    const first = keep.find(x => x.v && byId.has(x.v));
+    const pick = keep.some(x => x.v === cur && x.v) ? cur : first ? first.v : '';
+    sel.value = pick;
+    if(pick !== cur) sel.dispatchEvent(new Event('change', {bubbles:true}));
+    inp.title = q ? `${keep.filter(x => x.v && byId.has(x.v)).length}곳 찾음` : '';
+  });
+}
+function enhanceClientSelects(root){ (root || document).querySelectorAll('select:not([data-cpk])').forEach(enhanceClientSelect); }
+new MutationObserver(ms => { if(typeof db === 'undefined' || !db) return; for(const m of ms) m.addedNodes.forEach(n => { if(n.nodeType !== 1) return; if(n.tagName === 'SELECT') enhanceClientSelect(n); else if(n.querySelector) enhanceClientSelects(n); }); })
+  .observe(document.body, {childList:true, subtree:true});
+
+document.addEventListener('input', e => { if(e.target && e.target.id === 'libQ'){ const t = $('#libTable'); if(t) t.innerHTML = libTable(); } });   // 12/09 자료실 검색

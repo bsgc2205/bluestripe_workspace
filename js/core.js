@@ -1,7 +1,7 @@
 'use strict';
 const ITER = 310000;
 const LS_KEY = 'bsgc-ledger-v1';
-const DEFAULT_TYPES = ['수입통관','수출신고','요건확인·검역','화학물질','품목분류','관세환급','외환신고','AEO','FTA원산지','기타'];
+const DEFAULT_TYPES = ['수입통관','수출신고','수입·수출 미정','요건확인·검역','화학물질','품목분류','관세환급','외환신고','AEO','FTA 원산지증명','FTA 사후적용','상담','기타'];   // 12/09: 미정·상담 추가, FTA원산지 → 원산지증명(수출)·사후적용(수입)
 const STATUSES = ['진행중','보류','완료'];
 // 법정 기한 계산 규칙 (일반 규정 기준 참고값)
 const DL_RULES = [
@@ -56,7 +56,7 @@ const $ = s => document.querySelector(s);
 let db = null, key = null, salt = null, iterUsed = ITER;
 let dekRaw = null, dataKey = null, accounts = [], me = null;
 let contactCat = '전체', feeState = {amount:'', pid:'', rate:'', min:'', max:'', extras:''}, blResult = null, blBusy = false;
-const CONTACT_CATS = ['선사','포워더','창고','터미널','세관','운송','택배','기타'];
+const CONTACT_CATS = ['선사','항공사','포워더','운송','창고','터미널','세관','검역·요건기관','관세사','보험','택배','기타'];   // 12/09 유관 업체 구분 추가 — 업체(화주) 목록과 따로라 화주 판별·메일 연결에 쓰이지 않음
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 let remoteBlob = null, localBlob = null, serverBlob = null, serverPre = null, remoteUpdatedAt = null, exportedAt = null;
@@ -84,7 +84,10 @@ function lines(s){return String(s||'').split('\n').map(x => x.trim()).filter(Boo
 function splitDocs(s){return String(s||'').split(/[,\n]/).map(x => x.trim()).filter(Boolean);}
 function opts(list, sel){return list.map(v => {const [val,lab] = Array.isArray(v) ? v : [v,v]; return `<option value="${esc(val)}"${val===sel?' selected':''}>${esc(lab)}</option>`;}).join('');}
 function typeList(sel){const t = [...db.settings.taskTypes]; if(sel && !t.includes(sel)) t.push(sel); return t;}
-function sortedClients(){return [...db.clients].sort((a,b) => a.name.localeCompare(b.name,'ko'));}
+/* 12/09 업체 이름 찾기: ㈜·(주)·주식회사·유한회사·Co., Ltd. 같은 법인 표기를 빼고 비교·정렬 */
+const CORP_MARK = /㈜|㈕|\(\s*(주|유|합|사|재)\s*\)|주식\s*회사|유한\s*(책임\s*)?회사|합자\s*회사|합명\s*회사|농업\s*회사\s*법인|(?<![a-z])(co\.?\s*,?\s*ltd\.?|ltd\.?|inc\.?|corp(oration)?\.?|company|limited|llc|gmbh)(?![a-z])/gi;
+function clientKey(name){ return String(name || '').replace(CORP_MARK, ' ').replace(/[\s()\[\].,·\-_&'"]/g, '').toLowerCase(); }
+function sortedClients(){return [...db.clients].sort((a,b) => clientKey(a.name).localeCompare(clientKey(b.name),'ko') || a.name.localeCompare(b.name,'ko'));}
 function won(n){return (n||0).toLocaleString('ko-KR') + '원';}
 function toast(msg){const el = $('#toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3600);}
 function download(name, text, mime = 'application/json'){const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type:mime})); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);}
@@ -248,9 +251,24 @@ function migrate(d){
     r.startDate = r.startDate || r.date || '';
     ['checklist','docs','deadlines','tags','links','reflected'].forEach(k => { if(!Array.isArray(r[k])) r[k] = []; });
   });
+  typeMig1209(d);
   d.meta.version = 2;
   d.meta.updatedAt = d.meta.updatedAt || nowIso();
   return d;
+}
+/* 12/09 업무 유형 정리(한 번): ① 유형 목록에 '수입·수출 미정'·'상담' 추가 ② 'FTA원산지'를 'FTA 사후적용'(수입 협정관세 사후적용)과 'FTA 원산지증명'(수출 C/O)으로 나눔
+   — 기록·절차는 제목·메일 제목·요약에 '사후 적용·사후 환급·협정관세 사후'가 있으면 사후적용, 아니면 원산지증명. 사건번호 영문(F)은 그대로 */
+const FTA_POST_RE = /사후\s*(적용|환급)|협정\s*관세\s*(사후|적용\s*신청)|post[-\s]?(importation|application)/i;
+function typeMig1209(d){
+  const tt = d.settings.taskTypes, i = tt.indexOf('FTA원산지');
+  if(i >= 0) tt.splice(i, 1, 'FTA 원산지증명', 'FTA 사후적용');
+  if(!tt.includes('수입·수출 미정')){ const j = tt.indexOf('수출신고'); tt.splice(j >= 0 ? j + 1 : tt.length, 0, '수입·수출 미정'); }
+  if(!tt.includes('상담')){ const j = tt.indexOf('기타'); tt.splice(j >= 0 ? j : tt.length, 0, '상담'); }
+  if(d.settings.typeMig === '20261209') return;
+  const ftaTo = x => FTA_POST_RE.test(x) ? 'FTA 사후적용' : 'FTA 원산지증명';
+  d.records.forEach(r => { if(r.type !== 'FTA원산지') return; const to = ftaTo([r.title, r.summary, ...(r.mails || []).map(m => m.subject)].join(' ')); r.type = to; (r.history = r.history || []).push({at:nowIso(), text:`업무 유형 나눔: FTA원산지 → ${to} (12/09 유형 정리)`}); r.updatedAt = nowIso(); });
+  (d.procedures || []).forEach(p => { if(p.type === 'FTA원산지'){ p.type = ftaTo([p.title, ...(p.steps || [])].join(' ')); p.updatedAt = nowIso(); } });
+  d.settings.typeMig = '20261209';
 }
 function newDb(){
   const t = nowIso();

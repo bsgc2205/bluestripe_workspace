@@ -8,8 +8,8 @@ const NAV = [
   {k:'home', go:'home', tabs:[['home', '오늘 할 일']]},                    // 11/20: 확인 알림은 확인함 '기타 › 알림'으로
   {k:'cases', go:'active', tabs:[['active', '진행 중'], ['check', '확인함'], ['mail', 'customs@ 메일']]},
   {k:'clients', go:'clientlist', tabs:[['clientlist', '거래업체 리스트'], ['contacts', '연락처']]},
-  {k:'docs', go:'manual', tabs:[['manual', '업무 매뉴얼'], ['inquiries', '세관 질의 DB'], ['itemdb', '품목 DB'], ['tools', '도구']]},
-  {k:'admin', go:'report', tabs:[['report', '월간 리포트'], ['inbox', '자동 수집'], ['status', '수집 상태'], ['accounts', '계정 관리']]}
+  {k:'docs', go:'manual', tabs:[['manual', '업무 매뉴얼'], ['inquiries', '세관 질의 DB'], ['itemdb', '품목 DB'], ['library', '자료실'], ['tools', '도구']]},
+  {k:'admin', go:'report', tabs:[['report', '월간 리포트'], ['rates', '수수료 요율표'], ['inbox', '자동 수집'], ['status', '수집 상태'], ['accounts', '계정 관리']]}
 ];
 const TOOL_ROUTES = ['fee', 'quote', 'bl'];
 function navOf(name){
@@ -215,6 +215,7 @@ function checkOffRows(g){
     const ig = new Set(db.mailIgnored || []);
     threadsOf(mailCache.filter(m => ig.has(m.id))).forEach(t => rows.push({t1:t.last.subject || '(제목 없음)', t2:`업무 아님(메일) · ${t.ms.length}통 · ${String(t.last.date || '').slice(0, 10)}`, lvl:'ref', acts:`<button class="mini" data-mail-unignore="${esc(t.key)}">복구</button>`}));
   }
+  (db.intakeUndone || []).slice().reverse().filter(x => x.at >= addPeriod(today(), -90, 'd')).forEach(x => rows.push({t1:x.title || '(제목 없음)', t2:`접수 취소 · ${clientName(x.clientId) || '업체 미지정'} · 메일 ${x.mails.length}통 · ${String(x.at).slice(0, 10)}${x.by ? ' · ' + accountName(x.by) : ''}`, lvl:'ref', acts:`<button class="mini" data-intake-redo="${esc(x.id)}" title="메일을 접수 전으로 돌려 확인함 ‘미연결 메일’에 다시 올립니다">접수 전으로</button>`}));   // 12/09
   (db.collectDropped || []).slice().reverse().forEach(x => rows.push({t1:x.name, t2:`업무 아님(자료) · ${String(x.droppedAt || '').slice(0, 10)}${x.droppedBy ? ' · ' + x.droppedBy : ''}`, lvl:'ref', acts:`<button class="mini" data-pend-undrop="${esc(x.id)}|${esc(x.declNo || '')}">복구</button>`}));
   return rows;
 }
@@ -262,7 +263,7 @@ function caseToolLinks(r){
 }
 
 /* ---- 화면 그리기에 끼우기 ---- */
-const NAV_VIEWS = {check:() => viewCheck(), status:() => viewStatus(), tools:() => viewTools()};   // 11/20: 나중에 덮어쓴 viewStatus(모든 PC·자동 처리 PC)도 보이게 — 예전엔 처음 함수가 고정돼 '모든 PC' 칸이 안 나왔음
+const NAV_VIEWS = {check:() => viewCheck(), status:() => viewStatus(), tools:() => viewTools(), library:() => viewLibrary(), rates:() => viewRates()};   // 12/09 자료실·요율표   // 11/20: 나중에 덮어쓴 viewStatus(모든 PC·자동 처리 PC)도 보이게 — 예전엔 처음 함수가 고정돼 '모든 PC' 칸이 안 나왔음
 const renderViewBase4 = renderView;
 renderView = function(){
   const v = $('#view');

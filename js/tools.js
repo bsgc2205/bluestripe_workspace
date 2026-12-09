@@ -84,7 +84,7 @@ function contactTable(){
 }
 function viewContacts(){
   const cats = ['전체', ...CONTACT_CATS.filter(k => db.contacts.some(c => c.cat === k))];
-  return `<header class="client-head"><div><h2>연락처</h2><p class="client-meta">선사, 포워더, 창고, 터미널, 세관 연락처 ${db.contacts.length}건</p></div>
+  return `<header class="client-head"><div><h2>연락처</h2><p class="client-meta">선사·포워더·운송·창고·세관·검역기관 등 유관 업체 연락처 ${db.contacts.length}건 — 화주(업체) 목록과 따로라 업무 기록의 화주로 잡히지 않습니다</p></div>
       <div class="client-act"><button class="primary" data-contact-new>연락처 추가</button></div></header>
     <div class="chips">${cats.map(k => `<button class="chip${k === contactCat ? ' on' : ''}" data-contact-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
     <div class="filters"><input id="contactQ" type="search" placeholder="이름, 전화번호, 부호, 메모로 찾기" style="max-width:420px"></div>
@@ -218,4 +218,56 @@ async function queryBl(params){
     blResult = await (await fetch(u.href)).json();
   }catch(e){ blResult = {ok:false, error:'조회하지 못했습니다 (' + e.message + '). Apps Script를 새 버전으로 배포했는지 확인하세요.'}; }
   blBusy = false; renderView();
+}
+
+/* ---------- 12/09 자료실: 서류 양식·선사 자료·HS 정리·인코텀즈·국가별 요건 등 Drive 폴더·파일 링크 모음 ---------- */
+const LIB_CATS = ['서류 양식', '위임장 양식', '선사·항공 자료', '주요 HS 정리', '인코텀즈·무역 용어', '국가별 수입 요건', '법령·고시', '기타'];
+let libCat = '전체';
+function libRows(){
+  const q = ($('#libQ') ? $('#libQ').value : '').trim().toLowerCase(), terms = q.split(/\s+/).filter(Boolean);
+  return (db.library || []).filter(x => (libCat === '전체' || x.cat === libCat) && terms.every(t => hay(x.cat, x.title, x.note, x.url).includes(t)))
+    .sort((a, b) => LIB_CATS.indexOf(a.cat) - LIB_CATS.indexOf(b.cat) || String(a.title).localeCompare(String(b.title), 'ko'));
+}
+function libTable(){
+  const rows = libRows();
+  if(!rows.length) return '<p class="empty">찾는 자료가 없습니다. ‘자료 추가’로 Drive 폴더·파일 링크를 넣어 주세요.</p>';
+  return `<div class="table-wrap"><table class="grid"><thead><tr><th>구분</th><th>자료</th><th>설명</th><th>수정</th><th></th></tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.cat)}</td><td>${safeUrl(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(x.title)}</strong></a>` : `<strong>${esc(x.title)}</strong>`}${/\/folders\//.test(x.url || '') ? ' <span class="hint">폴더</span>' : ''}</td><td class="pre">${esc(x.note || '')}</td><td class="hint">${esc(String(x.at || '').slice(0, 10))} ${esc(accountName(x.by || ''))}</td><td><button class="mini" data-lib-edit="${esc(x.id)}">수정</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function viewLibrary(){
+  const L = db.library || [], cats = ['전체', ...LIB_CATS.filter(k => L.some(x => x.cat === k))];
+  return `<header class="client-head"><div><h2>자료실</h2><p class="client-meta">서류 양식·선사 자료·주요 HS·인코텀즈·국가별 요건 등 ${L.length}건 — 파일은 Drive에 두고 여기엔 링크만 모읍니다</p></div>
+      <div class="client-act"><button class="primary" data-lib-edit="">자료 추가</button></div></header>
+    <div class="chips">${cats.map(k => `<button class="chip${k === libCat ? ' on' : ''}" data-lib-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+    <div class="filters"><input id="libQ" type="search" placeholder="자료 이름·설명으로 찾기" style="max-width:420px"></div>
+    <div id="libTable">${libTable()}</div>
+    <p class="hint">업체별 위임장·사업자등록증은 업체 화면의 ‘위임장’ 패널에 붙입니다. 내용이 바뀌면 Drive 파일을 고치고, 링크가 바뀌었을 때만 여기서 수정하세요.</p>`;
+}
+function openLib(x){
+  const isNew = !x, it = x || {id:uid(), cat:libCat !== '전체' ? libCat : LIB_CATS[0], title:'', url:'', note:''};
+  openDialog({
+    title:isNew ? '자료 추가' : '자료 수정',
+    body:`<div class="row2"><label>구분<select name="cat">${opts(LIB_CATS, it.cat)}</select></label><label>이름<input name="title" required value="${esc(it.title)}"></label></div>
+      <label>Drive 링크 (폴더나 파일)<input name="url" value="${esc(it.url || '')}" placeholder="https://drive.google.com/…"></label>
+      <label>설명<textarea name="note" rows="3" placeholder="언제 쓰는지, 최종 확인일 등">${esc(it.note || '')}</textarea></label>`,
+    onSave(fd){
+      const v = k => String(fd.get(k) || '').trim(), url = v('url');
+      if(url && !safeUrl(url)){ toast('https로 시작하는 링크를 넣어 주세요.'); return false; }
+      Object.assign(it, {cat:v('cat'), title:v('title'), url, note:v('note'), at:nowIso(), by:me ? me.id : '', updatedAt:nowIso()});
+      db.library = db.library || []; if(isNew) db.library.push(it); toast('저장했습니다.');
+    },
+    onDelete:isNew ? null : () => { if(!confirm(`‘${it.title}’ 링크를 지울까요? (Drive 파일은 그대로)`)) return false; db.library = db.library.filter(z => z !== it); }
+  });
+}
+
+/* ---------- 12/09 수수료 요율표: 통관·C/O·FTA 사후적용·환급·검사 등 표준 요율 + 업체별 요율 + 통관수수료 계산 기준 ---------- */
+function viewRates(){
+  const T = (db.rateTable || {}).rows || [], cl = sortedClients().filter(c => (c.rates || []).length);
+  const ps = db.settings.feeProfiles || [];
+  return `<header class="client-head"><div><h2>수수료 요율표</h2><p class="client-meta">표준 요율 ${T.length}개 · 업체별 요율 ${cl.length}곳 · 통관수수료 계산 기준 ${ps.length}개</p></div>
+      <div class="client-act">${isAdmin() ? '<button class="primary" data-rates-edit="">표준 요율 고치기</button>' : ''}<button class="ghost" data-go="tools">통관수수료 계산</button></div></header>
+    <section class="items"><div class="sec-head"><h3>표준 요율</h3>${(db.rateTable || {}).at ? `<span class="hint">${esc(String(db.rateTable.at).slice(0, 10))} ${esc(accountName(db.rateTable.by || ''))} 수정</span>` : ''}</div>
+      ${T.length ? RATE_CATS.concat(['']).map(k => { const rs = T.filter(x => (x.cat || '') === k); return rs.length ? `<h4 class="sub">${esc(k || '구분 없음')}</h4>${rateRowsHTML(rs)}` : ''; }).join('') : `<p class="empty">${isAdmin() ? '‘표준 요율 고치기’로' : '관리자가'} 통관·C/O·FTA 사후적용·검사비 환급 등의 요율을 넣으면 여기서 봅니다.</p>`}</section>
+    <section class="items"><div class="sec-head"><h3>업체별 요율 <span class="cnt">${cl.length}곳</span></h3></div>
+      ${cl.length ? cl.map(c => `<h4 class="sub"><button class="linkish" data-go="client" data-id="${esc(c.id)}">${esc(c.name)}</button></h4>${rateRowsHTML(c.rates)}`).join('') : '<p class="empty">업체 화면 › ‘수수료 요율’ 패널에서 업체별 요율을 따로 정할 수 있습니다(관리자).</p>'}</section>
+    ${ps.length ? `<section class="items"><div class="sec-head"><h3>통관수수료 계산 기준 <span class="cnt">${ps.length}개</span></h3></div><div class="table-wrap"><table class="grid"><thead><tr><th>이름</th><th>구분</th><th>기준</th></tr></thead><tbody>${ps.map(p => `<tr><td>${esc(p.name)}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}</td><td>${esc(p.kind || '')}</td><td>${esc(feeProfileText(p))}</td></tr>`).join('')}</tbody></table></div></section>` : ''}`;
 }

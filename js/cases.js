@@ -2,7 +2,7 @@
 /* ---------- 케이스 번호 (C1) ----------
    연도-구분-일련번호. I 수입, E 수출, F FTA, R 환급, C 컨설팅·기타 자문, X 기타.
    번호가 없는 기록은 저장(commit)할 때 접수일 순서로 자동 부여한다. 한 번 붙은 번호는 유형을 바꿔도 그대로 둔다. */
-const CASE_CODE = {'수입통관':'I', '요건확인·검역':'I', '화학물질':'I', '수출신고':'E', 'FTA원산지':'F', '관세환급':'R', 'AEO':'C', '품목분류':'C', '외환신고':'C'};
+const CASE_CODE = {'수입통관':'I', '요건확인·검역':'I', '화학물질':'I', '수출신고':'E', 'FTA원산지':'F', 'FTA 원산지증명':'F', 'FTA 사후적용':'F', '수입·수출 미정':'X', '상담':'C', '관세환급':'R', 'AEO':'C', '품목분류':'C', '외환신고':'C'};
 const CASE_RE = /\b(20\d{2})-([IEFRCX])-(\d{3,4})\b/;
 function caseCode(type){ if(CASE_CODE[type]) return CASE_CODE[type]; const t = String(type || ''); return /수출|export/i.test(t) ? 'E' : /수입|import|통관/i.test(t) ? 'I' : 'X'; }   // 11/16 c: 직접 만든 유형 이름(수출통관·수입신고 등)도 수입·수출로
 /* 11/16 수입·수출 근거: 신고번호 끝자리(X 수출·M 수입) → 필증 요약 → 유형. UNI-PASS 조회·보드 단계는 이 값을 따름 */
@@ -83,6 +83,7 @@ function assigneeName(id){ const a = accounts.find(x => x.id === id); return a ?
 
 /* ---------- 서류 종류 판별과 누락 표시 (C2) ---------- */
 const DOC_TYPES = [
+  ['PI·PO', /pro[\s-]?forma|(^|[^a-z])p\/?i([^a-z]|$)|purchase\s*order|(^|[^a-z])p\/?o([^a-z]|$)|발주서|주문서/i],   // 12/09 화주가 먼저 보내는 견적·발주서
   ['Invoice', /invoice|인보이스|(^|[^a-z])c\/?i([^a-z]|$)|commercial/i],
   ['Packing List', /packing|패킹|(^|[^a-z])p\/?l([^a-z]|$)/i],
   ['B/L', /(^|[^a-z])b\/?l([^a-z]|$)|선하증권|bill of lading|(^|[^a-z])awb([^a-z]|$)/i],
@@ -93,8 +94,40 @@ const DOC_TYPES = [
   ['정산서', /정산서|청구서|debit note/i]
 ];
 const DEFAULT_DOCS = {'수입통관':['Invoice','Packing List','B/L'], '수출신고':['Invoice','Packing List']};
-function docTypes(name){ const n = String(name || '').replace(/[_.-]+/g, ' '); return DOC_TYPES.filter(([, re]) => re.test(n)).map(t => t[0]); }   // CI_PL처럼 한 파일에 여러 서류가 든 경우
+function docTypes(name){ const n = String(name || '').replace(/[_.-]+/g, ' '), t = DOC_TYPES.filter(([, re]) => re.test(n)).map(t => t[0]); return /pro\s?forma/i.test(n) ? t.filter(x => x !== 'Invoice') : t; }   // 12/09: Proforma Invoice는 CI가 아님   // CI_PL처럼 한 파일에 여러 서류가 든 경우
 function docType(name){ return docTypes(name)[0] || ''; }
+/* 12/09 업무 흐름 표시: PI·PO → B/L → CI·PL(·CO) → 신고·수리 → 정산서 → 완료. 근거(첨부 이름·번호·UNI-PASS·정산서 메일)가 있는 단계만 ✓,
+   뒤 단계가 끝났는데 근거가 없는 앞 단계는 '없음'(흐리게). 자동 완료 조건은 그대로(통관·청구·결과 전달 등) */
+function flowSteps(r){
+  const io = recIO(r);
+  if(!['I', 'E'].includes(io) && r.type !== '수입·수출 미정') return null;
+  const f = {}; recFiles(r).forEach(x => docTypes(x.name).forEach(t => { if(!f[t]) f[t] = x; }));
+  const dk = t => (r.docs || []).some(x => (x.done && !x.na) && docType(x.text) === t);
+  const st = stageOf(r), u = r.unipass || {}, nm = x => x ? x.name : '';
+  const civ = !!(f['Invoice'] || dk('Invoice')), pl = !!(f['Packing List'] || dk('Packing List'));
+  return [
+    {k:'pi', t:'PI·PO', ok:!!f['PI·PO'], why:nm(f['PI·PO'])},
+    {k:'bl', t:'B/L', ok:!!(f['B/L'] || r.bl || dk('B/L')), why:nm(f['B/L']) || (r.bl ? 'B/L ' + r.bl : '')},
+    {k:'docs', t:f['원산지증명서'] ? 'CI·PL·CO' : 'CI·PL', ok:civ && pl, part:civ !== pl, why:[nm(f['Invoice']), nm(f['Packing List']), nm(f['원산지증명서'])].filter(Boolean).join(', ')},
+    {k:'decl', t:io === 'E' ? '신고·수리' : '신고·수리', ok:!!(st.accept || (io !== 'E' && st.customs) || u.cleared || u.acceptedAt), part:!!(r.refNo || u.dclrNo), why:r.refNo ? '신고번호 ' + r.refNo : ''},
+    {k:'settle', t:settleMode(r) === 'monthly' ? '월정산 인계' : '정산서', ok:!!st.settle || (settleMode(r) === 'monthly' && r.status === '완료'), why:st.settleBy || ''},
+    {k:'done', t:'완료', ok:r.status === '완료', why:r.autoDone ? '자동 완료' : ''}
+  ];
+}
+function flowHTML(r){
+  const s = flowSteps(r); if(!s) return '';
+  const last = s.map(x => x.ok).lastIndexOf(true), cur = s.findIndex((x, i) => !x.ok && i > last);
+  return `<div class="flow-row" aria-label="업무 흐름">${s.map((x, i) => {
+    const cls = x.ok ? 'ok' : i < last ? 'skip' : i === cur ? 'cur' : 'todo';
+    const tip = x.ok ? (x.why || '확인됨') : i < last ? '근거 없음(뒤 단계로 확인)' : i === cur ? '지금 단계' + (x.part ? ' — 일부만 확인' : '') : '아직';
+    return `<span class="fl ${cls}${x.part && !x.ok ? ' part' : ''}" title="${esc(x.t + ': ' + tip)}">${x.ok ? '✓ ' : ''}${esc(x.t)}</span>`;
+  }).join('<i class="fl-arr" aria-hidden="true">›</i>')}</div>`;
+}
+/* 12/09 대표 메일: 기록 카드에 늘 보이게 고정한 메일 한 통(r.pinMail) */
+function pinMailHTML(r){
+  const m = r.pinMail && (r.mails || []).find(x => x.id === r.pinMail);
+  return m ? `<p class="pin-mail"><span class="tag how sure">대표 메일</span> ${hl(m.subject || '(제목 없음)')} <span class="hint">${esc(String(m.date || '').slice(0, 16).replace('T', ' '))} · ${esc(String(m.from || '').replace(/<.*>/, '').trim())}</span></p>` : '';
+}
 function recFiles(r){
   const fs = (r.files || []).map(f => ({...f, src:'drive'}));
   (r.mails || []).forEach(m => (m.files || []).forEach(n => fs.push({name:n, date:m.date, src:'mail'})));
@@ -256,7 +289,7 @@ function stageActsHTML(r){
   const st = stageOf(r), b = [];
   if(isExp(r) && !st.accept && !st.customs) b.push(`<button class="mini" data-stage="${esc(r.id)}|accept">수리완료</button>`);
   if(!st.customs) b.push(`<button class="mini" data-stage="${esc(r.id)}|customs">${stageName(r, 'customs')}</button>`);
-  if(!st.settle && settleMode(r) === 'each') b.push(`<button class="mini" data-stage="${esc(r.id)}|settle" title="정산서(청구서)를 보냈으면 누르세요">청구 완료</button>`);
+  if(!st.settle && settleMode(r) !== 'monthly') b.push(`<button class="mini" data-stage="${esc(r.id)}|settle" title="정산서(청구서)를 보냈으면 누르세요">청구 완료</button>`);
   if(isExp(r) && st.accept && !st.customs) b.unshift(`<button class="mini" data-ship-set="${esc(r.id)}" title="선적 예정일·다음 확인일·업무 범위">선적 일정${(r.ship || {}).etd ? ' ' + esc(r.ship.etd.slice(5)) : ''}</button>`);   // 11/16
   if((r.tags || []).includes('자동접수') && (r.history || []).length <= 6) b.push(`<button class="mini" data-intake-undo="${esc(r.id)}" title="업무가 아닌 메일이 자동 접수됐으면 취소하세요. 메일은 다시 접수되지 않습니다.">접수 취소</button>`);
   if(b.length <= 1) return b.join('');                                     // 11/14 P3: 다음 단계 버튼 하나만 보이고 나머지는 '단계 ▾'
@@ -280,7 +313,7 @@ function doneBlockers(r){
     const lo = ck.filter(x => open(x) && typeof LOGI_RE !== 'undefined' && LOGI_RE.test(x.text));
     if(lo.length) out.push({k:'logi', t:`물류 후속 ${lo.length}개 남음`});
   }
-  const dd = isImp(r) && (r.deadlines || []).filter(x => x.kind === '관세 납부기한' && !x.done).sort((a, b) => String(a.due).localeCompare(String(b.due)))[0];
+  const dd = isImp(r) && recPayKind(r) !== 'monthly' && (r.deadlines || []).filter(x => x.kind === '관세 납부기한' && !x.done).sort((a, b) => String(a.due).localeCompare(String(b.due)))[0];
   if(dd) out.push({k:'duty', t:`관세 납부 확인 전(기한 ${dd.due})`, due:dd.due});   // 11/22 b: UNI-PASS 납부 확인·정산서 영수일로 저절로 풀림
   const w = r.wait;
   if(w && w.who && !PAY_WAIT.test(`${w.note || ''} ${w.who}`) && !(typeof waitReply === 'function' && waitReply(r))) out.push({k:'wait', t:`대기 중(${(typeof WAIT_PARTY !== 'undefined' && WAIT_PARTY[w.who]) || w.who})${w.note ? ' — ' + w.note : ''}`});
@@ -345,8 +378,13 @@ function recEvents(r){
 }
 function autoChecklist(r){
   const ev = recEvents(r), hit = [];
+  const c = db.clients.find(z => z.id === r.clientId) || {}, na = [];
   (r.checklist || []).forEach(x => {
     if(x.done || x.autoOff) return;
+    /* 12/09 업체 특성: 전도금 업체는 예상경비·자금 청구 단계, 월별납부 업체는 관세 납부·대납 단계가 해당 없음(업체가 납부) */
+    const naWhy = c.settleMode === 'advance' && /예상\s*경비|자금\s*청구|선\s*청구|전도금\s*(청구|요청)/.test(x.text) ? '업체 설정: 전도금(예상경비 청구 없음)'
+      : recPayKind(r) === 'monthly' && /관세\s*(납부|대납)|세금\s*(납부|대납)|세액\s*납부|대납/.test(x.text) && !/고지|안내|전달/.test(x.text) ? '월별납부 업체(업체가 그 달 말일 일괄 납부)' : '';
+    if(naWhy){ x.done = true; x.na = true; x.doneAt = today(); x.auto = '해당 없음 — ' + naWhy; na.push(x.text); return; }
     const k = (STEP_EVENTS.find(([, re]) => re.test(x.text)) || [])[0];
     if(k && ev[k]){ x.done = true; x.doneAt = ev[k].date; x.auto = ev[k].src; hit.push(x.text); }
   });
@@ -354,15 +392,33 @@ function autoChecklist(r){
     const {list} = docStatus(r);
     r.docs.forEach((x, i) => { const s = list[i]; if(!x.done && !x.autoOff && s && s.file){ x.done = true; x.doneAt = String(s.file.date || today()).slice(0, 10); x.auto = `파일: ${s.file.name}`; hit.push(x.text); } });
   }
+  if(na.length){ addHist(r, `해당 없음 처리: ${na.join(', ')}`); r.updatedAt = nowIso(); }
   if(hit.length){ addHist(r, `자동 체크: ${hit.join(', ')}`); r.updatedAt = nowIso(); }
-  return hit.length;
+  return hit.length + na.length;
 }
 /* 메일 기준 정산 판정 + 체크리스트 자동 체크 + 자동 완료. loadMail·refreshCustoms 뒤와 단계 버튼에서 부른다 */
+/* 12/09 FTA 원산지증명: 기관발급·자율발급 표시(태그) — 제목·메일 제목·자료 이름에 한쪽 단서만 있을 때 자동, 사람이 붙인 표시는 그대로 */
+const CO_ORG_RE = /상공\s*회의소|상의\s*발급|세관\s*발급|기관\s*발급|원산지\s*증명서\s*발급\s*신청|c\/?o\s*발급\s*신청|form\s*[ae](?![a-z])|form\s*(ak|aj|ai|e)\b/i;
+const CO_SELF_RE = /자율\s*(발급|증명)|인증\s*수출자|원산지\s*(확인서|신고서|포괄확인서)|self[-\s]?cert|origin\s*declaration|invoice\s*declaration|statement\s*on\s*origin/i;
+function ftaIssueTag(r){
+  const tg = r.tags = r.tags || [];
+  if(tg.includes('기관발급') || tg.includes('자율발급')) return false;
+  const txt = [r.title, ...(r.mails || []).map(m => m.subject), ...(r.files || []).map(f => f.name)].join(' ');
+  const o = CO_ORG_RE.test(txt), sf = CO_SELF_RE.test(txt);
+  if(o === sf) return false;
+  tg.push(o ? '기관발급' : '자율발급'); addHist(r, `원산지증명 ${o ? '기관발급' : '자율발급'} 표시(제목·메일 단서)`); r.updatedAt = nowIso();
+  return true;
+}
 function evalStages(){
   let n = 0, done = 0, ck = 0;
   db.records.filter(r => r.status !== '완료' && r.status !== '보류').forEach(r => {
     const m = (r.mails || []).filter(settleMail).slice(-1)[0];
     if(m && setStage(r, 'settle', m.date, `메일: ${m.subject}`, 'ok', {mail:m.id})) n++;
+    if(r.type === '수입·수출 미정' || r.type === '상담'){                     // 12/09: 미정·상담 → 신고번호 끝자리·필증이 오면 수입·수출로
+      const hd = declIO(r) || (r.mails || []).map(m => typeof certMail === 'function' && certMail({...m, files:m.files || []})).filter(Boolean).map(x => x.kind).find(k => k === 'E' || k === 'I');
+      if(hd) retypeRecord(r, hd === 'E' ? '수출신고' : '수입통관', declIO(r) ? '신고번호 끝자리' : '필증 송부 메일');
+    }
+    if(r.type === 'FTA 원산지증명') ftaIssueTag(r);
     if(autoChecklist(r)) ck++;
     if(autoComplete(r)) done++;
   });
@@ -487,6 +543,8 @@ async function checkImport(r, u){
       if(clr) u.clearedAt = fmtYmd(clr.prcsDttm);
       const inn = det.slice().reverse().find(x => x.shedSgn && /반입/.test(x.cargTrcnRelaBsopTpcd || ''));
       if(inn){ u.shedSgn = inn.shedSgn; u.shedNm = inn.shedNm || ''; u.shedIn = fmtYmd(inn.rlbrDttm || inn.prcsDttm); }
+      const eta = fmtYmd(m.etprDt || '');                                  // 12/09: 입항(예정)일 = UNI-PASS 화물진행정보의 입항일자
+      if(eta){ u.arrived = det.some(x => /입항|하선|반입/.test(x.cargTrcnRelaBsopTpcd || '')); setEta(r, eta, 'UNI-PASS'); }
       if(!r.cargoNo && m.cargMtNo){ r.cargoNo = m.cargMtNo; }                        // 관세청 값
       const b = String(m.hblNo || m.mblNo || '').trim();
       if(how === 'cargo' && !r.bl && b){ r.bl = b; addHist(r, `B/L ${b} 채움 (UNI-PASS 화물관리번호 조회)`); }
@@ -698,7 +756,7 @@ function weekStart(){ const d = new Date(today() + 'T00:00:00'), w = (d.getDay()
 function homeWidgetsHTML(){
   const act = db.records.filter(r => r.status !== '완료' && r.status !== '보류');
   const waitP = act.filter(r => isExp(r) && stageOf(r).accept && !stageOf(r).customs).length;
-  const waitC = act.filter(r => !stageOf(r).customs).length - waitP, waitS = act.filter(r => stageOf(r).customs && !stageOf(r).settle && settleMode(r) === 'each').length;
+  const waitC = act.filter(r => !stageOf(r).customs).length - waitP, waitS = act.filter(r => stageOf(r).customs && !stageOf(r).settle && settleMode(r) !== 'monthly').length;
   const ws = weekStart(), doneW = perfDedupe(db.records.filter(r => r.status === '완료' && (r.date || '') >= ws)).length;
   const auto7 = db.records.filter(r => r.autoDone && r.status === '완료' && daysLeft((r.autoDone.at || '').slice(0, 10)) >= -7).length;
   const ma = mailAlerts(), dls = openDeadlines(), soon = dls.filter(x => { const n = daysLeft(x.d.due); return n >= 0 && n <= 7; }).length, over = dls.filter(x => daysLeft(x.d.due) < 0).length;

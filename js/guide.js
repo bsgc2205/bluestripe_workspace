@@ -199,18 +199,30 @@ function classifyIO(subj, body, clientId, hard){
   return {k:n.E > n.I ? 'E' : n.I ? 'I' : '', why:'업체 주 업무', sure:false, i, e};
 }
 const SPECIAL_TYPE = [                                                       // 제목에 그 업무 자체를 요청할 때만
-  ['FTA원산지', /원산지\s*(증명서?)?\s*(\(\s*C\/?O\s*\))?\s*(발급|신청|검토|판정|확인서)|\bC\/?O\)?\s*(발급|신청|발행)|사후\s*(적용|환급)|인증\s*수출자|원산지\s*소명/i],
+  ['FTA 사후적용', FTA_POST_RE],                                            // 12/09: 사후적용(수입)을 원산지증명(수출)보다 먼저
+  ['FTA 원산지증명', /원산지\s*(증명서?)?\s*(\(\s*C\/?O\s*\))?\s*(발급|신청|검토|판정|확인서)|\bC\/?O\)?\s*(발급|신청|발행)|사후\s*(적용|환급)|인증\s*수출자|원산지\s*소명/i],
   ['관세환급', /(?<!사후\s*)환급\s*(신청|청구)?/], ['화학물질', /화평법|화관법|화학물질|유해화학|K-?REACH/i], ['요건확인·검역', /요건\s*확인|수입식품\s*신고|식약처|정밀\s*검역|검역\s*(신청|대상)/],
   ['품목분류', /품목\s*분류|사전\s*심사|세번\s*(검토|문의)|HS\s*(코드)?\s*(검토|문의|확인)/i], ['외환신고', /외환|지급\s*신고|해외\s*송금/], ['AEO', /(^|[^a-z])aeo([^a-z]|$)/i]];
+const DECL_ANY = /신고\s*(의뢰|요청|부탁|진행)|통관\s*(의뢰|요청|진행|부탁)|면장|선적\s*서류|(?<![a-z])(b\/?l|bl|awb|d\/o|c\/?i|p\/?l)(?![a-z])|인보이스|invoice|packing|shipping\s*doc|화물\s*(도착|입항)|입항|도착\s*예정|arrival/i;
 function guessType(text, clientId, subj){
   const types = db.settings.taskTypes, sj = subj != null ? String(subj) : String(text || '').split('\n')[0].slice(0, 200), body = String(text || '');
   const declReq = /수입\s*신고|수출\s*신고|면장|면허|통관\s*(요청|진행)|A\/N|arrival|D\/O/i.test(sj);   // 신고 의뢰가 같이 있으면 특수 업무보다 수입·수출
   const sp = !declReq && SPECIAL_TYPE.find(([ty, re]) => types.includes(ty) && re.test(sj));
   if(sp) return sp[0];
   const io = classifyIO(sj, body, clientId);
-  if(io.k) return io.k === 'E' ? '수출신고' : '수입통관';
-  const cnt = {}; db.records.filter(r => r.clientId === clientId && !['수입통관', '수출신고', 'FTA원산지'].includes(r.type)).forEach(r => cnt[r.type] = (cnt[r.type] || 0) + 1);   // 단서가 없으면 그 업체의 특수 업무(AEO·품목분류 등)만 따라감 — 예전 잘못 잡힌 FTA는 따르지 않음
-  return Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(x => x[0])[0] || '';
+  if(io.k && io.why !== '업체 주 업무') return io.k === 'E' ? '수출신고' : '수입통관';
+  /* 12/09: 수입·수출 단서가 없으면 — 신고 업무 단서(신고·통관 의뢰, B/L·인보이스·선적서류)가 있으면 '수입·수출 미정'(필증·신고번호가 오면 자동으로 바뀜), 없으면 '상담'.
+     예전처럼 그 업체가 많이 한 특수 업무(요건확인 등)로 따라가지 않음 — 그 업체 최근 기록 10건 중 8건 이상이 같은 특수 업무일 때만 따라감 */
+  if(DECL_ANY.test(sj + ' ' + body.slice(0, 600))){
+    const io2 = db.records.filter(r => r.clientId === clientId).sort(byDateDesc).map(r => caseCode(r.type)).filter(k => k === 'I' || k === 'E').slice(0, 15);
+    if(io.k && io2.length >= 3 && io2.every(k => k === io.k)) return io.k === 'E' ? '수출신고' : '수입통관';   // 한쪽 업무만 하는 업체는 그쪽
+    return types.includes('수입·수출 미정') ? '수입·수출 미정' : '';
+  }
+  const rec = db.records.filter(r => r.clientId === clientId).sort(byDateDesc).slice(0, 10), cnt = {};
+  rec.forEach(r => { if(!['수입통관', '수출신고', '수입·수출 미정', '상담', '기타'].includes(r.type)) cnt[r.type] = (cnt[r.type] || 0) + 1; });
+  const top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
+  if(top && rec.length >= 3 && top[1] >= rec.length * 0.8) return top[0];
+  return types.includes('상담') ? '상담' : '';
 }
 function guessItem(text, clientId){
   const t = String(text || '').toLowerCase().replace(/\s+/g, '');

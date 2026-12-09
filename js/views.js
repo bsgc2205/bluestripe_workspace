@@ -130,7 +130,8 @@ function recordHTML(r, o = {}){
   const byLine = accounts.length > 1 && r.createdBy ? `<small>${r.createdBy === 'auto' ? '자동' : esc(accountName(r.createdBy))}</small>` : '';
   const band = recBand(r), dsHtml = o.compact ? '' : docsHTML(r), missDocs = /class="doc miss"/.test(dsHtml), guide = active && !o.compact ? guideHTML(r) : '';
   const guideTop = guide && !(r.checklist || []).length;               // 막 시작한 건(체크리스트 없음)은 유사 업무 가이드를 바로 보여 줌
-  const moreInner = o.compact ? '' : (missDocs ? '' : dsHtml) + (guideTop ? '' : guide) + tags + linkHtml + stageWhyHTML(r) + filesHTML(r) + mailsHTML(r);
+  const flow = o.compact ? '' : flowHTML(r);                          // 12/09 PI·PO → B/L → CI·PL → 신고·수리 → 정산서 → 완료
+  const moreInner = o.compact ? '' : mailsHTML(r) + (missDocs && !flow ? '' : dsHtml) + (guideTop ? '' : guide) + tags + linkHtml + stageWhyHTML(r) + filesHTML(r);   // 12/09: customs@ 메일을 맨 위로
   const nM = (r.mails || []).length, nF = (r.files || []).filter(f => f.name).length;
   const more = moreInner.trim() ? `<details class="more" data-more-rec="${esc(r.id)}"${moreOpen.has(r.id) ? ' open' : ''}><summary>더보기${nM ? ` · 메일 ${nM}` : ''}${nF ? ` · 자료 ${nF}` : ''}${guide && !guideTop ? ' · 유사 업무' : ''}</summary>${moreInner}</details>` : '';
   return `<article class="rec b-${band.k}${r.special ? ' sp' : ''}" title="${esc(band.t)}">
@@ -139,10 +140,11 @@ function recordHTML(r, o = {}){
       <div class="rec-head">${caseTagHTML(r)}${active ? `<span class="status ${esc(r.status)}">${esc(r.status)}</span>` : ''}${r.special ? '<span class="stamp">특이</span>' : ''}<h4>${hl(r.title)}</h4></div>
       <div class="rec-meta">${o.showClient ? `<button class="linkish" data-go="client" data-id="${esc(r.clientId)}">${esc(clientName(r.clientId))}</button>` : ''}<span class="tag type">${esc(r.type)}</span>${typeof recPayKind === 'function' && recPayKind(r) === 'monthly' ? '<span class="tag how" title="월별납부 업체 — 관세는 그 달 말일 일괄 납부, 고지서는 업체에 메일로 송부">월별납부</span>' : typeof recPayKind === 'function' && recPayKind(r) === 'single' ? '<span class="tag how" title="개별납부고지서·사후납부 안내 건 — 수리일부터 15일">개별 납부</span>' : ''}${typeof vatDeferOf === 'function' && vatDeferOf(r) ? `<span class="tag how" title="수입 때 부가세를 내지 않음(부가세 신고 때 정산) — ${esc(vatDeferOf(r).src)} 기준">부가세 납부유예${vatDeferOf(r).duty === 0 ? ' · 관세 0' : ''}</span>` : ''}${typeof settleTagHTML === 'function' ? settleTagHTML(r) : ''}${typeof routeTagHTML === 'function' ? routeTagHTML(r) : ''}${item ? `<span>${hl(item.name)}</span>` : ''}${r.bl ? `<span class="ref">B/L ${hl(r.bl)}</span>` : ''}${r.refNo ? `<span class="ref">${hl(r.refNo)}</span>` : ''}${typeof recLedgerHTML === 'function' ? recLedgerHTML(r) : ''}${typeof recReviewHTML === 'function' ? recReviewHTML(r) : ''}${!o.compact ? procVerHTML(r) + (typeof procPickHTML === 'function' && r.status !== '완료' ? procPickHTML(r) : '') : ''}${r.assignee ? `<span class="who-tag">담당 ${esc(assigneeName(r.assignee))}</span>` : ''}${stageHTML(r)}${causesOf(r).map(c => `<span class="tag cause">${esc(c)}</span>`).join('')}${dls.map(d => `<span class="dl-chip">${ddayHTML(d.due)}${esc(d.kind)}</span>`).join('')}${inqN ? `<button class="tag" data-inq-rec="${esc(r.id)}" title="이 기록과 연결된 세관 질의">세관 질의 ${inqN}</button>` : ''}</div>
       ${active && !o.compact && typeof caseSumHTML === 'function' ? caseSumHTML(r) : ''}
+      ${flow}${o.compact ? '' : pinMailHTML(r)}
       ${!o.compact && r.summary ? `<p class="rec-sum" title="눌러서 펼치기">${hl(r.summary)}</p>` : ''}
       ${r.special && r.specialNote ? `<div class="special-note"><strong>특이 처리 내용</strong><p class="rec-sum" title="눌러서 펼치기">${hl(r.specialNote)}</p>${(r.reflected||[]).length ? `<span class="reflected">절차에 반영됨</span>` : ''}</div>` : ''}
       ${active && !o.compact ? suggestHTML(r) + (guideTop ? guide : '') : ''}
-      ${missDocs ? dsHtml : ''}
+      ${missDocs && !flow ? dsHtml : ''}
       ${ckHtml}
       ${more}
     </div>
@@ -276,6 +278,7 @@ function viewHome(){
     <span class="sp"></span>${nCheck ? `<button class="mini" data-go="check" title="자동으로 정하지 못한 것·알림 — 확인함에서 종류별로">확인함 <span class="cnt warn">${nCheck}</span></button>` : ''}${accounts.length > 1 ? `<button class="mini" data-today-mine>${todayMine ? '내 담당만 ✓' : '내 담당만'}</button>` : ''}
     <button class="primary" data-new-rec data-status="진행중">업무 시작</button><details class="more-act"><summary class="ghost">더 ▾</summary><div><button class="ghost" data-new-rec data-status="완료">완료 기록 남기기</button><button class="ghost" data-new-proc>처리 절차 추가</button><button class="ghost" data-new-client>업체 추가</button></div></details>
   </div>
+  ${typeof etaBoxHTML === 'function' ? etaBoxHTML() : ''}
   <div class="wlist">
     <div class="wrow-head"><span>우선</span><span>업체·사건</span><span>필요한 조치</span><span>기한</span><span>담당</span><span>처리</span></div>
     ${rows.length ? rows.slice(homePage * HOME_PAGE, (homePage + 1) * HOME_PAGE).map(homeRowHTML).join('') : `<p class="empty">${empty}</p>`}
@@ -424,6 +427,7 @@ function viewClient(){
     ${typeof clientMergedHTML === 'function' ? clientMergedHTML(c) : ''}
     ${typeof clientRouteHTML === 'function' ? clientRouteHTML(c) : ''}
     ${c.notes ? `<p class="client-notes">${esc(c.notes)}</p>` : ''}
+    ${String((c.terms || {}).caution || '').trim() ? `<p class="caution-why terms-caution"><b>주의</b> ${esc(String(c.terms.caution).trim().split('\n')[0].slice(0, 160))}${String(c.terms.caution).trim().includes('\n') || String(c.terms.caution).length > 160 ? ' …' : ''} <button class="linkish" data-cpanel="${esc(c.id)}|terms">자세히</button></p>` : ''}
     ${typeof clientInsightHTML === 'function' ? clientInsightHTML(c) : ''}
     <div class="cpanel-bar" role="group" aria-label="업체 자료 펼치기">${ip.filter(x => x.k !== 'items').map(x => cpanelBtn(c, x)).join('')}</div>
     ${cpanelsHTML(c, items, ip)}
@@ -503,6 +507,11 @@ function cpanelInfo(c, items){
     title:subs.length ? `요건 있는 품목 — ${subs.join(', ')}` : '등록된 요건 없음'});
   const cc = typeof confirmedContacts === 'function' ? confirmedContacts(c).length : 0;
   out.push({k:'contacts', t:'담당자', n:cc});
+  const tm = c.terms || {}, tmN = TERM_FIELDS.filter(([k]) => String(tm[k] || '').trim()).length;   // 12/09 거래 조건·주의사항
+  out.push({k:'terms', t:'거래 조건·주의', n:tmN || '', sub:tm.caution ? ['주의 있음'] : [], warn:!!String(tm.caution || '').trim()});
+  const poa = c.poa || [], poaBad = poa.filter(x => x.to && x.to < addPeriod(today(), 30, 'd')).length;   // 위임장: 30일 안에 끝나거나 지난 것
+  out.push({k:'poa', t:'위임장', n:poa.length || '', sub:poaBad ? [`만료·임박 ${poaBad}`] : [], warn:poaBad > 0});
+  out.push({k:'rates', t:'수수료 요율', n:(c.rates || []).length || ''});
   const payH = typeof clientPayHTML === 'function' ? clientPayHTML(c) : '';
   if(payH){ const od = db.records.filter(r => r.clientId === c.id && isImp(r)).flatMap(r => (r.deadlines || []).filter(d => !d.done && d.kind === '관세 납부기한'));
     out.push({k:'pay', t:'관세 납부', n:od.length || '', sub:od.length ? [`미처리 ${od.length}`] : [], warn:od.some(d => d.due < today()), html:payH}); }
@@ -524,7 +533,7 @@ function cpanelBtn(c, x, big){
 function cpanelsHTML(c, items, ip){
   const open = ip.filter(x => cpanelIs(c.id, x.k));
   if(!open.length) return '';
-  const body = x => x.k === 'items' ? clientItemsSection(c, items, x) : x.k === 'contacts' ? clientContactsSection(c) : x.k === 'pay' ? x.html : x.k === 'amend' ? amendSection(c)
+  const body = x => x.k === 'items' ? clientItemsSection(c, items, x) : x.k === 'terms' ? clientTermsSection(c) : x.k === 'poa' ? clientPoaSection(c) : x.k === 'rates' ? clientRatesSection(c) : x.k === 'contacts' ? clientContactsSection(c) : x.k === 'pay' ? x.html : x.k === 'amend' ? amendSection(c)
     : x.k === 'kc' ? kcSection(c) : x.k === 'inq' ? (typeof clientInqSection === 'function' ? clientInqSection(c) : '') : x.k === 'upd' ? (typeof clientUpdatesSection === 'function' ? clientUpdatesSection(c).replace('<details class="old-mails client-updates">', '<details class="old-mails client-updates" open>') : '') : '';
   const h = `<div class="cpanels">${open.map(x => `<div class="cpanel" data-cp="${x.k}"><button class="cp-close mini" data-cpanel="${esc(c.id)}|${x.k}" title="접기">접기 ✕</button>${body(x)}</div>`).join('')}</div>`;
   const it = open.find(x => x.k === 'items');
@@ -655,12 +664,13 @@ function clientContactsSection(c){
   const extra = (cand.length ? `<details class="more fold"><summary>담당자 후보 ${cand.length}명 — 소속 확인 전(업체 알아보기에 쓰지 않음)</summary><ul class="plain">${cand.map(p => `<li>${esc(p.name || '')} <a href="mailto:${esc(p.email)}">${esc(p.email)}</a> <span class="hint">${p.count ? p.count + '통' : ''}</span> <button class="mini strong" data-cc-ok="${esc(c.id)}|${esc(p.email)}">이 업체 담당자</button><button class="mini" data-cc-del="${esc(c.id)}|${esc(p.email)}">빼기</button></li>`).join('')}</ul></details>` : '')
     + ((c.bizHist || []).length ? `<details class="more fold"><summary>업체 정보 변경 이력 ${c.bizHist.length}건</summary><ul class="plain">${c.bizHist.slice(-8).reverse().map(h => `<li><span class="rec-date">${esc(String(h.at).slice(0, 10))}</span> ${esc(h.how || '사업자등록증')}${h.file ? ` <span class="hint">${esc(h.file)}</span>` : ''} ${(h.changes || []).map(x => `${esc(x.k)}: <s>${esc(x.old || '(빈 칸)')}</s> → ${esc(x.nw)}`).join(' · ')}</li>`).join('')}</ul></details>` : '')
     + (learned.length ? `<p class="hint">메일 연결로 배운 검색어: ${learned.map(x => `<span class="tag">${esc(x.key)} <button class="linkish" data-kw-del="${esc(c.id)}|${esc(x.key)}" title="이 검색어 빼기">×</button></span>`).join(' ')}</p>` : '');
-  if(!cc.length && !rw.length) return `<p class="route-line">업체 담당자 없음 <button class="mini" data-scan="${esc(c.id)}">메일에서 담당자 스캔</button></p>${extra}`;   // 빈 칸은 한 줄로 (11/14 P3)
+  if(!cc.length && !rw.length) return `<p class="route-line">업체 담당자 없음 <button class="mini" data-cc-edit="${esc(c.id)}|">담당자 추가</button> <button class="mini" data-scan="${esc(c.id)}">메일에서 담당자 스캔</button></p>${extra}`;   // 빈 칸은 한 줄로 (11/14 P3)
   return `<section class="items">
-    <div class="sec-head"><h3>업체 담당자 <span class="cnt">${cc.length}명</span></h3><button class="mini" data-scan="${esc(c.id)}">메일에서 담당자 스캔</button></div>
+    <div class="sec-head"><h3>업체 담당자 <span class="cnt">${cc.length}명</span></h3><span class="btn-row"><button class="mini" data-cc-edit="${esc(c.id)}|">담당자 추가</button><button class="mini" data-scan="${esc(c.id)}">메일에서 담당자 스캔</button></span></div>
     ${cc.length ? (() => {                                            // 대표 담당자 3명(메일 많은 순)만 먼저, 나머지는 펼치기 (11/9)
-      const head = '<thead><tr><th>이름</th><th>메일</th><th class="num">메일 수</th><th>최근</th><th></th></tr></thead>';
-      const row = p => `<tr><td>${esc(p.name || '')}</td><td><a href="mailto:${esc(p.email)}">${esc(p.email)}</a></td><td class="num">${p.count || ''}</td><td>${esc(p.last || '')}</td><td><button class="mini" data-cc-del="${esc(c.id)}|${esc(p.email)}">빼기</button></td></tr>`;
+      const head = '<thead><tr><th>이름</th><th>직책·부서</th><th>전화</th><th>메일</th><th class="num">메일 수</th><th>최근</th><th></th></tr></thead>';   // 12/09 전화·직책
+      const ck = p => p.email || p.id || '';
+      const row = p => `<tr><td>${esc(p.name || '')}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}</td><td>${esc(p.title || '')}</td><td class="pre">${[p.phone, p.mobile].filter(Boolean).map(x => `<a href="tel:${esc(String(x).replace(/[^\d+]/g, ''))}">${esc(x)}</a>`).join('<br>')}</td><td>${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</td><td class="num">${p.count || ''}</td><td>${esc(p.last || '')}</td><td class="btn-row"><button class="mini" data-cc-edit="${esc(c.id)}|${esc(ck(p))}">수정</button><button class="mini ghosty" data-cc-del="${esc(c.id)}|${esc(ck(p))}">빼기</button></td></tr>`;
       const top = cc.slice(0, 3), rest = cc.slice(3);
       return `<div class="table-wrap"><table class="grid cc-list">${head}<tbody>${top.map(row).join('')}</tbody></table></div>
         ${rest.length ? `<details class="more fold"><summary>담당자 ${rest.length}명 더 보기</summary><div class="table-wrap"><table class="grid cc-list">${head}<tbody>${rest.map(row).join('')}</tbody></table></div></details>` : ''}`;
@@ -983,3 +993,30 @@ document.addEventListener('click', e => {                                    // 
   const b = db && e.target.closest('[data-biz-pick]'); if(!b || e.target.closest('dialog')) return;
   e.preventDefault(); bizPick(b.dataset.bizPick);
 });
+
+/* ---------- 12/09 업체 거래 조건·주의사항 / 위임장 / 수수료 요율 (업체 화면 패널) ---------- */
+const TERM_FIELDS = [['flow', '수출입 진행 방법', '예: 서류는 포워더가 보냄, 수입 전 요건 확인 후 진행'], ['settle', '정산 방법', '예: 전도금 / 건별 정산서 / 월정산, 받는 사람'], ['pay', '결제 조건', '예: T/T 30일, L/C at sight'],
+  ['items', '주요 취급 품목', '예: 건조 고추, 플라스틱 용기'], ['docs', '필요 서류·양식', '예: CI·PL·원산지증명, 사유서는 업체 양식'], ['caution', '주의·특이사항', '업체에 들어오면 맨 위에 한 줄로 보입니다']];
+function clientTermsSection(c){
+  const tm = c.terms || {}, rows = TERM_FIELDS.filter(([k]) => String(tm[k] || '').trim());
+  return `<section class="items"><div class="sec-head"><h3>거래 조건·주의사항</h3><button class="mini" data-terms-edit="${esc(c.id)}">${rows.length ? '고치기' : '적기'}</button></div>
+    ${rows.length ? `<dl class="terms">${rows.map(([k, l]) => `<dt>${esc(l)}</dt><dd class="pre${k === 'caution' ? ' warn' : ''}">${esc(tm[k])}</dd>`).join('')}</dl>${tm.at ? `<p class="hint">${esc(String(tm.at).slice(0, 10))} ${esc(accountName(tm.by || ''))} 수정</p>` : ''}`
+      : '<p class="empty">진행 방법·정산 방법·결제 조건·주의사항을 적어 두면 이 업체 건을 처리할 때 바로 봅니다.</p>'}</section>`;
+}
+function clientPoaSection(c){
+  const L = (c.poa || []).slice().sort((a, b) => String(a.to || '9999').localeCompare(String(b.to || '9999')));
+  const st = x => !x.to ? '' : x.to < today() ? '<span class="tag warn">만료</span>' : x.to < addPeriod(today(), 30, 'd') ? '<span class="tag warn">30일 안 만료</span>' : '';
+  return `<section class="items"><div class="sec-head"><h3>위임장 <span class="cnt">${L.length}건</span></h3><button class="mini" data-poa-edit="${esc(c.id)}|">위임장 추가</button></div>
+    ${L.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>종류</th><th>파일</th><th>기간</th><th>메모</th><th></th></tr></thead><tbody>${L.map(x => `<tr><td>${esc(x.kind)} ${st(x)}</td><td>${safeUrl(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || '열기')}</a>` : esc(x.title || '')}</td><td>${esc([x.from, x.to].filter(Boolean).join(' ~ '))}</td><td>${esc(x.note || '')}</td><td><button class="mini" data-poa-edit="${esc(c.id)}|${esc(x.id)}">수정</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="empty">통관고유부호·수출입 통관 위임장 Drive 링크를 붙여 두세요. 기간을 적으면 만료 30일 전부터 버튼에 ⚠가 붙습니다.</p>'}
+    ${safeUrl(c.bizDoc) ? `<p class="hint">사업자등록증: <a href="${esc(c.bizDoc)}" target="_blank" rel="noopener noreferrer">열기</a></p>` : ''}</section>`;
+}
+function rateRowsHTML(rows){
+  return rows.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>구분</th><th>항목</th><th>기준</th><th class="num">금액·요율</th><th>비고</th></tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.cat || '')}</td><td><strong>${esc(x.item || '')}</strong></td><td>${esc(x.unit || '')}</td><td class="num">${esc(x.amt || '')}</td><td>${esc(x.note || '')}</td></tr>`).join('')}</tbody></table></div>` : '';
+}
+function clientRatesSection(c){
+  const R = c.rates || [];
+  return `<section class="items"><div class="sec-head"><h3>이 업체 수수료 요율 <span class="cnt">${R.length}개</span></h3>${isAdmin() ? `<button class="mini" data-rates-edit="${esc(c.id)}">고치기</button>` : ''}</div>
+    ${R.length ? rateRowsHTML(R) : '<p class="empty">따로 정한 요율이 없으면 관리 › 수수료 요율표의 표준 요율을 씁니다.</p>'}
+    <p class="hint"><button class="linkish" data-go="rates">표준 요율표 보기</button>${c.ratesAt ? ` · ${esc(String(c.ratesAt || '').slice(0, 10))} 수정` : ''}</p></section>`;
+}

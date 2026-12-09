@@ -25,9 +25,10 @@ function relatedHTML(t){
   const others = db.records.filter(r => r.id !== t.id && r.clientId !== t.clientId && r.type === t.type && r.special && r.status === '완료' && !simIds.has(r.id)).sort(byDateDesc).slice(0, 3);
   const cl = db.clients.find(c => c.id === t.clientId), cau = cl ? clientCaution(cl) : null;
   const cauHtml = cau && cau.level !== '보통' ? `<p class="caution-why">${cautionBadge(cl)} 업체 주의 등급 — ${esc(cau.reasons.join(' · '))}</p>` : '';
-  if(!item && !procs.length && !open.length && !sims.length && !inqs.length && !others.length) return cauHtml + '<p class="hint">비슷한 과거 건과 절차가 아직 없습니다. 제목에 품목명을 넣으면 다른 업체의 같은 품목 건도 찾아 줍니다.</p>';
+  const tmC = cl && String((cl.terms || {}).caution || '').trim(), cauHtml2 = cauHtml + (tmC ? `<p class="caution-why"><b>업체 주의사항</b> ${esc(tmC.slice(0, 300))}</p>` : '');   // 12/09
+  if(!item && !procs.length && !open.length && !sims.length && !inqs.length && !others.length) return cauHtml2 + '<p class="hint">비슷한 과거 건과 절차가 아직 없습니다. 제목에 품목명을 넣으면 다른 업체의 같은 품목 건도 찾아 줍니다.</p>';
   const li = (r, extra = '') => `<li>${r.special ? '<span class="stamp sm">특이</span> ' : ''}<span class="rec-date">${esc(recDate(r))}</span>${esc(r.title)}${extra}${r.special && r.specialNote ? `<div class="hint" style="white-space:pre-wrap">${esc(r.specialNote)}</div>` : ''}</li>`;
-  return `${cauHtml}${item ? `<h4>품목 요건: ${esc(item.name)}</h4><ul><li>${item.hs ? `HS ${esc(item.hs)}` : ''}${item.tariff ? `, ${esc(item.tariff)}` : ''}${item.reqs ? `<div class="hint" style="white-space:pre-wrap">${esc(item.reqs)}</div>` : ''}${item.agency ? `<div class="hint">기관: ${esc(item.agency)}</div>` : ''}</li></ul>` : ''}
+  return `${cauHtml2}${item ? `<h4>품목 요건: ${esc(item.name)}</h4><ul><li>${item.hs ? `HS ${esc(item.hs)}` : ''}${item.tariff ? `, ${esc(item.tariff)}` : ''}${item.reqs ? `<div class="hint" style="white-space:pre-wrap">${esc(item.reqs)}</div>` : ''}${item.agency ? `<div class="hint">기관: ${esc(item.agency)}</div>` : ''}</li></ul>` : ''}
     ${open.length ? `<h4>진행 중인 같은 업체·유형 건 (중복 확인)</h4><ul>${open.map(r => li(r, ` <span class="hint">${esc(r.caseNo || '')} ${esc(r.status)}</span>`)).join('')}</ul>` : ''}
     ${procs.length ? `<h4>참고할 절차</h4><ul>${procs.map(p => `<li><strong>${esc(p.title)}</strong> <span class="hint">${p.clientId ? '업체 전용' : '공통'}</span>${(p.steps || []).length ? `<ol class="mini-ol">${p.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}${p.cautions ? `<div class="hint" style="white-space:pre-wrap">주의: ${esc(p.cautions)}</div>` : ''}</li>`).join('')}</ul>` : ''}
     ${sims.length ? `<h4>${esc(simSummary(sims))}</h4><ul class="sim" data-sims="${sims.length}">${sims.map(x => simItemHTML(x, {copy:'data-x-sim', inDialog:true})).join('')}</ul>` : ''}
@@ -626,7 +627,7 @@ function openClient(c){
       <div class="row2">
         <label>담당자<input name="contact" value="${esc(cl.contact)}" placeholder="부서, 직함 정도만"></label>
         <label>대표자 (사유서용)<input name="rep" value="${esc(cl.rep || '')}"></label>
-        <label>정산 방식<select name="settleMode">${opts([['each', '건별 청구 (정산서 메일 = 청구 완료)'], ['monthly', '월정산 (업무 종결 때 월정산 목록으로 인계)']], cl.settleMode || 'each')}</select></label>
+        <label>정산 방식<select name="settleMode">${opts([['each', '건별 청구 (정산서 메일 = 청구 완료)'], ['advance', '전도금 (예상경비 청구 없이 신고·납부 후 정산서로 종결)'], ['monthly', '월정산 (업무 종결 때 월정산 목록으로 인계)']], cl.settleMode || 'each')}</select></label>
         <label>업체 구분<select name="role">${opts([['', '자동 (업종에 포워더·물류면 포워더)'], ['shipper', '화주'], ['fwd', '포워더']], cl.role || '')}</select></label>
         <label>기본 청구처 <span class="hint">포워더 의뢰 건</span><select name="billDefault">${opts([['', '지정 안 함 (건마다)'], ['self', '화주에 청구'], ['via', '포워더에 청구']], cl.billDefault || '')}</select></label>
         <label>관세 납부 방식 <span class="hint">${cl.payAuto && cl.payAuto.mode === 'monthly' ? `자동 판단: 월별납부고지서 메일 ${esc(cl.payAuto.last || '')}` : '자동: 월별납부고지서를 보낸 메일로 판단'}</span><select name="payMode">${opts([['', '자동'], ['each', PAY_MODE.each], ['monthly', PAY_MODE.monthly]], cl.payMode || '')}</select></label>
@@ -721,4 +722,74 @@ function histDiff(a, b){
   const out = Object.keys(nm).filter(k => String(a[k] ?? '') !== String(b[k] ?? '')).map(k => `${nm[k]} ${val(k, a[k])} → ${val(k, b[k])}`);
   if(a.summary !== b.summary) out.push('진행 요약 수정');
   return out.join(', ');
+}
+
+/* 12/09 업체 담당자 직접 추가·수정 — 전화·휴대폰·직책·메모. 메일 스캔이 다시 돌아도 전화·직책·메모는 남음(스캔은 이름·메일·건수만 갱신) */
+function openClientContact(c, p){
+  const isNew = !p, ct = p ? {...p} : {id:uid(), name:'', title:'', phone:'', mobile:'', email:'', note:''};
+  openDialog({
+    title:`${c.name} 담당자 ${isNew ? '추가' : '수정'}`,
+    body:`<div class="row2"><label>이름<input name="name" required value="${esc(ct.name || '')}"></label><label>직책·부서<input name="title" value="${esc(ct.title || '')}" placeholder="예: 수입팀 과장"></label></div>
+      <div class="row2"><label>전화<input name="phone" inputmode="tel" value="${esc(ct.phone || '')}" placeholder="02-000-0000"></label><label>휴대폰<input name="mobile" inputmode="tel" value="${esc(ct.mobile || '')}" placeholder="010-0000-0000"></label></div>
+      <label>메일<input name="email" type="email" value="${esc(ct.email || '')}"${p && p.count ? ' readonly title="메일에서 찾은 담당자는 메일 주소를 바꾸지 않습니다"' : ''}></label>
+      <label>메모<input name="note" value="${esc(ct.note || '')}" placeholder="예: 정산서는 이 분께, 오전 통화 선호"></label>`,
+    onSave(fd){
+      const v = k => String(fd.get(k) || '').trim(), em = v('email').toLowerCase();
+      if(em && (c.contacts || []).some(x => x !== p && x.email === em)){ toast('같은 메일 주소의 담당자가 이미 있습니다.'); return false; }
+      const o = {...ct, name:v('name'), title:v('title'), phone:v('phone'), mobile:v('mobile'), email:em, note:v('note'), st:'ok', by:me ? me.id : '', editAt:nowIso()};
+      if(!o.email && !o.id) o.id = uid();
+      c.contacts = c.contacts || [];
+      if(isNew) c.contacts.push(o); else c.contacts[c.contacts.indexOf(p)] = o;
+      c.updatedAt = nowIso();
+      toast(isNew ? '담당자를 추가했습니다.' : '담당자를 고쳤습니다.');
+    }
+  });
+}
+
+/* 12/09 업체 거래 조건·주의사항 */
+function openClientTerms(c){
+  const tm = c.terms || {};
+  openDialog({
+    title:`${c.name} 거래 조건·주의사항`,
+    body:TERM_FIELDS.map(([k, l, ph]) => `<label>${esc(l)}<textarea name="${k}" rows="${k === 'caution' || k === 'flow' ? 3 : 2}" placeholder="${esc(ph)}">${esc(tm[k] || '')}</textarea></label>`).join('') + '<p class="hint">주의·특이사항의 첫 줄은 업체 화면 맨 위에 늘 보입니다.</p>',
+    onSave(fd){
+      const o = {}; TERM_FIELDS.forEach(([k]) => { const v = String(fd.get(k) || '').trim(); if(v) o[k] = v; });
+      c.terms = {...o, at:nowIso(), by:me ? me.id : ''}; c.updatedAt = nowIso(); toast('거래 조건을 저장했습니다.');
+    }
+  });
+}
+/* 12/09 위임장 (통관고유부호·수출입 통관 위임장 등) — Drive 링크와 기간 */
+const POA_KINDS = ['통관고유부호 신고 위임장', '수출입 통관 위임장', '환급 위임장', '요건 신청 위임장', '기타'];
+function openPoa(c, x){
+  const isNew = !x, p = x || {id:uid(), kind:POA_KINDS[0], title:'', url:'', from:'', to:'', note:''};
+  openDialog({
+    title:`${c.name} 위임장 ${isNew ? '추가' : '수정'}`,
+    body:`<div class="row2"><label>종류<select name="kind">${opts(POA_KINDS, p.kind)}</select></label><label>이름<input name="title" value="${esc(p.title || '')}" placeholder="예: 2026 통관 위임장"></label></div>
+      <label>Drive 링크<input name="url" value="${esc(p.url || '')}" placeholder="https://drive.google.com/…"></label>
+      <div class="row2"><label>시작일<input type="date" name="from" value="${esc(p.from || '')}"></label><label>만료일 <span class="hint">(없으면 비움)</span><input type="date" name="to" value="${esc(p.to || '')}"></label></div>
+      <label>메모<input name="note" value="${esc(p.note || '')}"></label>`,
+    onSave(fd){
+      const v = k => String(fd.get(k) || '').trim(), url = v('url');
+      if(url && !safeUrl(url)){ toast('https로 시작하는 링크를 넣어 주세요.'); return false; }
+      Object.assign(p, {kind:v('kind'), title:v('title'), url, from:v('from'), to:v('to'), note:v('note'), at:nowIso(), by:me ? me.id : ''});
+      c.poa = c.poa || []; if(isNew) c.poa.push(p); c.updatedAt = nowIso(); toast('위임장을 저장했습니다.');
+    },
+    onDelete:isNew ? null : () => { if(!confirm('이 위임장 링크를 지울까요? (Drive 파일은 그대로)')) return false; c.poa = c.poa.filter(z => z !== p); c.updatedAt = nowIso(); }
+  });
+}
+/* 12/09 수수료 요율 행 편집(표준 요율표·업체별 공용): 구분 | 항목 | 기준 | 금액·요율 | 비고, 빈 행은 버림 */
+const RATE_CATS = ['통관', 'C/O·원산지', 'FTA 사후적용', '환급', '검사·요건', '물류·기타'];
+function rateRowInputs(x){ x = x || {}; return `<tr><td><select name="cat">${opts(['', ...RATE_CATS], x.cat || '')}</select></td><td><input name="item" value="${esc(x.item || '')}" placeholder="항목"></td><td><input name="unit" value="${esc(x.unit || '')}" placeholder="건·B/L·신고금액의 %"></td><td><input name="amt" value="${esc(x.amt || '')}" placeholder="30,000원 / 0.15%"></td><td><input name="note" value="${esc(x.note || '')}" placeholder="최소·최대 등"></td></tr>`; }
+function openRateRows(title, rows, save){
+  openDialog({
+    title, saveLabel:'저장',
+    body:`<div class="table-wrap"><table class="grid rate-edit"><thead><tr><th>구분</th><th>항목</th><th>기준</th><th>금액·요율</th><th>비고</th></tr></thead><tbody id="rateRows">${[...rows, {}, {}].map(rateRowInputs).join('')}</tbody></table></div>
+      <p><button type="button" class="mini" data-x-rate-add>행 추가</button> <span class="hint">항목이 빈 행은 저장하지 않습니다. 순서는 위에서부터.</span></p>`,
+    onOpen(f){ f.addEventListener('click', e => { if(e.target.closest('[data-x-rate-add]')) f.querySelector('#rateRows').insertAdjacentHTML('beforeend', rateRowInputs()); }); },
+    onSave(fd){
+      const g = k => fd.getAll(k).map(v => String(v || '').trim()), it = g('item'), cat = g('cat'), unit = g('unit'), amt = g('amt'), note = g('note');
+      save(it.map((v, i) => ({cat:cat[i], item:v, unit:unit[i], amt:amt[i], note:note[i]})).filter(x => x.item));
+      toast('요율을 저장했습니다.');
+    }
+  });
 }

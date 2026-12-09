@@ -603,11 +603,13 @@ function pruneThreads(){
   const keys = Object.keys(t).filter(k => ids.has(t[k]));
   db.mailThreads = Object.fromEntries(keys.slice(-3000).map(k => [k, t[k]]));
 }
+function mailSortNew(){ try{ return localStorage.getItem('bsgc-mailsort') !== 'old'; }catch(e){ return true; } }
 function mailsHTML(r){
   const ms = r.mails || [];
   if(!ms.length) return '';
   const tag = x => x.how ? `<span class="tag how ${MAIL_HOW_SURE.has(x.how) ? 'sure' : 'guess'}" title="연결 근거${MAIL_HOW_SURE.has(x.how) ? '' : ' (추정)'}">${esc(MAIL_HOW[x.how] || x.how)}</span>` : '';
-  return `<details class="rec-mails"><summary>customs@ 메일 ${ms.length}통</summary><ul>${ms.map(x => `<li><span class="rec-date">${esc(String(x.date).replace('T', ' '))}</span> ${hl(x.subject)} ${tag(x)} <span class="hint">${esc(x.from)}</span> <button class="mini link-mv" data-mail-mv="${esc(r.id)}|${esc(x.id)}" title="다른 기록으로 옮기거나 연결을 끊습니다">옮기기·떼기</button>${(x.files || []).length ? `<div class="hint">첨부: ${esc(x.files.join(', '))}</div>` : ''}</li>`).join('')}</ul></details>`;
+  const newest = mailSortNew(), list = ms.slice().sort((a, b) => (b.id === r.pinMail) - (a.id === r.pinMail) || (newest ? (a.date < b.date ? 1 : -1) : (a.date < b.date ? -1 : 1)));   // 12/09: 대표 메일 먼저, 최신순(기본)·오래된순
+  return `<details class="rec-mails" open><summary>customs@ 메일 ${ms.length}통 <span class="hint">· ${newest ? '최신순' : '오래된순'}</span></summary><p class="ms-tools"><button class="mini ghosty" data-mail-sort title="이 PC에서 모든 기록의 메일 순서를 바꿉니다">${newest ? '오래된순으로' : '최신순으로'}</button></p><ul>${list.map(x => `<li${x.id === r.pinMail ? ' class="pinned"' : ''}><span class="rec-date">${esc(String(x.date).replace('T', ' '))}</span> ${hl(x.subject)} ${tag(x)} <span class="hint">${esc(x.from)}</span> <button class="mini link-mv" data-mail-mv="${esc(r.id)}|${esc(x.id)}" title="다른 기록으로 옮기거나 연결을 끊습니다">옮기기·떼기</button> <button class="mini ghosty" data-mail-pin="${esc(r.id)}|${esc(x.id)}" title="${x.id === r.pinMail ? '대표 메일 고정을 풉니다' : '기록 카드에 늘 보이게 고정합니다'}">${x.id === r.pinMail ? '대표 해제' : '대표로'}</button>${(x.files || []).length ? `<div class="hint">첨부: ${esc(x.files.join(', '))}</div>` : ''}</li>`).join('')}</ul></details>`;
 }
 function mailThreadsList(){ const seen = new Set(db.mailSeen); return threadsOf((mailCache || []).filter(m => !seen.has(m.id))); }
 function threadsOf(list){
@@ -755,7 +757,7 @@ function threadTokenRecord(t){
 /* 11/16 업무 유형 한 번 다시 보기: 자동으로 만든 기록 중 ① 신고번호 끝자리·필증·필증 송부 메일과 유형이 다르면 고침
    ② 제목·메일 제목 단서가 분명히(점수 차 3 이상) 다른 쪽이면 고침 ③ 애매하면 확인함 '업무 유형 확인'(r.typeChk)으로 */
 function fixTypes(force){
-  if(db.settings.typeFix === '20261116c' && !force) return {n:0, chk:0};
+  if(db.settings.typeFix === '20261209' && !force) return {n:0, chk:0};   // 12/09: 미정·상담 유형이 생겨 한 번 더
   let n = 0, chk = 0;
   db.records.forEach(r => {
     if(!typeAuto(r)){                                                     // 11/16 c: 직접 만든·가져온 기록도 신고번호 끝자리(X/M)·필증과 수입·수출이 반대면 정정 — 사람이 그 유형으로 바꾼 기록은 확인함
@@ -769,14 +771,18 @@ function fixTypes(force){
     const subj = [r.title, ...(r.mails || []).slice(0, 8).map(m => m.subject)].filter(Boolean).join(' '), body = String(r.summary || '');
     const cmk = (r.mails || []).map(m => certMail({...m, files:m.files || []})).filter(Boolean).map(x => x.kind).find(k => k === 'E' || k === 'I');
     const hard = declIO(r) || cmk || '';
-    const want = hard ? (hard === 'E' ? '수출신고' : '수입통관') : (guessType(subj + ' ' + body, r.clientId, subj) || (r.type === 'FTA원산지' ? '수입통관' : ''));   // 단서 없는 FTA는 수입통관 후보(확인함)
+    const want = hard ? (hard === 'E' ? '수출신고' : '수입통관') : guessType(subj + ' ' + body, r.clientId, subj);
     if(!want || want === r.type) return;
     const io = classifyIO(subj, body, r.clientId, hard);
     const special = !['수입통관', '수출신고'].includes(want);
+    /* 12/09: 예전 '업체가 많이 한 특수 업무' 대체로 붙은 유형(요건확인·화학물질 등)인데 제목에 그 업무 단서가 없으면 미정·상담으로 바로 고침(메일 접수 기록만) */
+    const fbOld = ['요건확인·검역', '화학물질', '품목분류', '관세환급', '외환신고', 'AEO'].includes(r.type) && !(r.tags || []).includes('자동수집');
+    const spOld = SPECIAL_TYPE.find(([ty]) => ty === r.type);
+    if(!hard && fbOld && ['상담', '수입·수출 미정'].includes(want) && !(spOld && spOld[1].test(subj))){ if(retypeRecord(r, want, `제목에 ${r.type} 단서 없음`)) n++; return; }
     if(hard || (io.sure && !special)){ if(retypeRecord(r, want, hard ? (declIO(r) ? '신고번호·필증' : '필증 송부 메일') : io.why)) n++; }
     else { r.typeChk = {to:want, why:special ? '제목에 그 업무 요청' : (io.why || '제목 단서'), at:today()}; chk++; }
   });
-  db.settings.typeFix = '20261116c';
+  db.settings.typeFix = '20261209';
   return {n, chk};
 }
 /* 11/16 b: 공용 주소 — 이 주소(도메인)에서 온 메일 제목에 다른 업체(포워더 아님)가 2통 이상 적혀 있으면 여러 화주 일을 보내는 대행사·포워더 주소 */
