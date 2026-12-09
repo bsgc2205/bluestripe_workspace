@@ -439,6 +439,7 @@ function evalStages(){
       if(hd) retypeRecord(r, hd === 'E' ? '수출신고' : '수입통관', declIO(r) ? '신고번호 끝자리' : '필증 송부 메일');
     }
     if(r.type === 'FTA 원산지증명') ftaIssueTag(r);
+    if(typeof autoAssignStaff === 'function' && autoAssignStaff(r)) n++;   // 12/09 f: 담당자 빈 기록에 회신한 직원
     if(inqAutoClose(r)){ done++; return; }
     if(autoChecklist(r)) ck++;
     if(autoComplete(r)) done++;
