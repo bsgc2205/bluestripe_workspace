@@ -99,7 +99,10 @@ function ckItem(rid, kind, i, x, meta){                                   // 11/
 function recBand(r){
   if(r.status === '완료') return {k:'done', t:'완료'};
   if(r.status === '보류') return {k:'hold', t:'보류'};
-  const overdue = (r.deadlines || []).some(d => !d.done && daysLeft(d.due) < 0), stale = bizDaysSince(lastActivity(r)) >= STALE_DAYS && !(typeof waitHold === 'function' && waitHold(r));   // 대기 지정·재확인일 전이면 무변동 아님
+  const rs = typeof replyState === 'function' ? replyState(r) : null;     // 12/09 문의 회신 상태
+  const overdue = (r.deadlines || []).some(d => !d.done && daysLeft(d.due) < 0);
+  if(rs && !overdue) return rs.k === 'replied' ? {k:'reply', t:`회신 완료 ${mmdd(rs.at)} · 추가 질의 대기`} : {k:'act', t:rs.follow ? '추가 질의 — 회신 필요' : '문의 — 회신 필요'};
+  const stale = bizDaysSince(lastActivity(r)) >= STALE_DAYS && !(typeof waitHold === 'function' && waitHold(r));   // 대기 지정·재확인일 전이면 무변동 아님
   if(overdue || stale) return {k:'act', t:overdue ? '지난 기한 있음' : `${STALE_DAYS}영업일 넘게 변화 없음`};
   if(isExp(r) && typeof exportState === 'function'){ const es = exportState(r); if(es && es.k === 'shipchk') return {k:'act', t:exportLine(r)}; if(es && ['ship', 'after', 'closeable'].includes(es.k)) return {k:es.k === 'ship' ? 'ship' : 'settle', t:exportLine(r)}; }   // 11/16 수출 단계 표시
   if(isImp(r) && typeof importState === 'function'){ const is = importState(r); if(is && ['after', 'closeable'].includes(is.k)) return {k:'settle', t:ioLine(r)}; if(is && is.k === 'clr') return {k:'prog', t:ioLine(r)}; }   // 11/16 c 수입 단계 표시
@@ -137,7 +140,7 @@ function recordHTML(r, o = {}){
   return `<article class="rec b-${band.k}${r.special ? ' sp' : ''}" title="${esc(band.t)}">
     <div class="rec-date">${dateCol}${byLine}</div>
     <div class="rec-body">
-      <div class="rec-head">${caseTagHTML(r)}${active ? `<span class="status ${esc(r.status)}">${esc(r.status)}</span>` : ''}${r.special ? '<span class="stamp">특이</span>' : ''}<h4>${hl(r.title)}</h4></div>
+      <div class="rec-head">${caseTagHTML(r)}${active ? (band.k === 'reply' ? `<span class="status reply" title="우리 답장이 마지막 메일 — 추가 질의가 오면 다시 '회신 필요'">회신 완료</span>` : `<span class="status ${esc(r.status)}">${esc(r.status)}</span>`) : ''}${r.special ? '<span class="stamp">특이</span>' : ''}<h4>${hl(r.title)}</h4></div>
       <div class="rec-meta">${o.showClient ? `<button class="linkish" data-go="client" data-id="${esc(r.clientId)}">${esc(clientName(r.clientId))}</button>` : ''}<span class="tag type">${esc(r.type)}</span>${typeof recPayKind === 'function' && recPayKind(r) === 'monthly' ? '<span class="tag how" title="월별납부 업체 — 관세는 그 달 말일 일괄 납부, 고지서는 업체에 메일로 송부">월별납부</span>' : typeof recPayKind === 'function' && recPayKind(r) === 'single' ? '<span class="tag how" title="개별납부고지서·사후납부 안내 건 — 수리일부터 15일">개별 납부</span>' : ''}${typeof vatDeferOf === 'function' && vatDeferOf(r) ? `<span class="tag how" title="수입 때 부가세를 내지 않음(부가세 신고 때 정산) — ${esc(vatDeferOf(r).src)} 기준">부가세 납부유예${vatDeferOf(r).duty === 0 ? ' · 관세 0' : ''}</span>` : ''}${typeof settleTagHTML === 'function' ? settleTagHTML(r) : ''}${typeof routeTagHTML === 'function' ? routeTagHTML(r) : ''}${item ? `<span>${hl(item.name)}</span>` : ''}${r.bl ? `<span class="ref">B/L ${hl(r.bl)}</span>` : ''}${r.refNo ? `<span class="ref">${hl(r.refNo)}</span>` : ''}${typeof recLedgerHTML === 'function' ? recLedgerHTML(r) : ''}${typeof recReviewHTML === 'function' ? recReviewHTML(r) : ''}${!o.compact ? procVerHTML(r) + (typeof procPickHTML === 'function' && r.status !== '완료' ? procPickHTML(r) : '') : ''}${r.assignee ? `<span class="who-tag">담당 ${esc(assigneeName(r.assignee))}</span>` : ''}${stageHTML(r)}${causesOf(r).map(c => `<span class="tag cause">${esc(c)}</span>`).join('')}${dls.map(d => `<span class="dl-chip">${ddayHTML(d.due)}${esc(d.kind)}</span>`).join('')}${inqN ? `<button class="tag" data-inq-rec="${esc(r.id)}" title="이 기록과 연결된 세관 질의">세관 질의 ${inqN}</button>` : ''}</div>
       ${active && !o.compact && typeof caseSumHTML === 'function' ? caseSumHTML(r) : ''}
       ${flow}${o.compact ? '' : pinMailHTML(r)}
@@ -290,7 +293,7 @@ function viewHome(){
 let activeMode = 'list', activeSort = {k:'band', dir:1}, activePage = 0, activeQ = '', activeAutoOpen = false;
 function activeTableHTML(rows){
   if(activePage * 20 >= rows.length) activePage = Math.max(0, Math.ceil(rows.length / 20) - 1);
-  const order = {act:0, prog:1, ship:2, settle:3, hold:4};
+  const order = {act:0, prog:1, ship:2, settle:3, reply:3.5, hold:4};
   const nextDl = r => (r.deadlines || []).filter(d => !d.done).sort((a, b) => a.due.localeCompare(b.due))[0];
   const val = {band:r => order[recBand(r).k], client:r => clientName(r.clientId), title:r => r.title || '', type:r => r.type || '', who:r => assigneeName(r.assignee) || '', dday:r => { const d = nextDl(r); return d ? d.due : '9999'; },
     quiet:r => -bizDaysSince(lastActivity(r)), start:r => r.startDate || '', caseNo:r => r.caseNo || ''};
@@ -356,7 +359,7 @@ function viewActive(){
   const stale = staleRecords().filter(x => mine(x.r));
   const act = db.records.filter(r => r.status !== '완료' && r.status !== '보류' && mine(r)).sort((a,b) => (a.startDate||'').localeCompare(b.startDate||''));
   /* 11/14 P1·P3: 목록 보기는 급한 순(조치 필요 → 가까운 기한 → 오래된 접수)으로 30건씩, 나머지는 '더 보기'·검색 — 수백 건을 한 번에 그리지 않음 */
-  const urg = r => { const b = recBand(r).k, d = (r.deadlines || []).filter(x => !x.done).map(x => x.due).sort()[0] || '9999'; return [b === 'act' ? 0 : 1, d, r.startDate || '']; };
+  const urg = r => { const b = recBand(r).k, d = (r.deadlines || []).filter(x => !x.done).map(x => x.due).sort()[0] || '9999'; return [b === 'act' ? 0 : b === 'reply' ? 2 : 1, d, r.startDate || '']; };   // 12/09: 회신 완료는 뒤로
   const actQl = activeQ.trim().toLowerCase();
   const actHit = actQl ? act.filter(r => [r.title, clientName(r.clientId), r.bl, r.refNo, r.caseNo, ...(r.refs || []).map(x => x.no), r.type, r.summary].join(' ').toLowerCase().includes(actQl)) : act;
   const actSorted = actHit.map(r => [urg(r), r]).sort((x, y) => x[0][0] - y[0][0] || x[0][1].localeCompare(y[0][1]) || x[0][2].localeCompare(y[0][2])).map(x => x[1]);
@@ -364,7 +367,7 @@ function viewActive(){
   const actShow = actSorted.slice(activePage * ACT_PAGE, (activePage + 1) * ACT_PAGE);
   const hold = db.records.filter(r => r.status === '보류' && mine(r)).sort((a,b) => (a.startDate||'').localeCompare(b.startDate||''));
   const dls = openDeadlines();
-  const head = `<header class="client-head"><div><h2>진행 중 업무</h2><p class="client-meta">진행중 ${act.length}건, 보류 ${hold.length}건, 남은 기한 ${dls.length}건</p></div>
+  const head = `<header class="client-head"><div><h2>진행 중 업무</h2><p class="client-meta">진행중 ${act.length}건${(n => n ? ` (그중 회신 완료·추가 질의 대기 ${n}건)` : '')(act.filter(r => recBand(r).k === 'reply').length)}, 보류 ${hold.length}건, 남은 기한 ${dls.length}건</p></div>
     <div class="client-act"><div class="seg" role="group" aria-label="보기"><button class="${activeMode === 'list' ? 'on' : ''}" data-amode="list">목록</button><button class="${activeMode === 'table' ? 'on' : ''}" data-amode="table">표</button></div><button class="ghost" data-mine>${mineOnly ? '전체 보기' : '내 담당만'}</button><button class="primary" data-new-rec data-status="진행중">업무 시작</button></div></header>`;
   const H = head + exportBarHTML(act);                                     // 11/16 수입·수출 빠른 필터
   if(expF) return H + exportTableHTML(act.filter(r => ioMatch(r, expF)));

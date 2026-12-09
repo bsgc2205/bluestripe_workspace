@@ -107,7 +107,7 @@ function flowSteps(r){
   const civ = !!(f['Invoice'] || dk('Invoice')), pl = !!(f['Packing List'] || dk('Packing List'));
   return [
     {k:'pi', t:'PI·PO', ok:!!f['PI·PO'], why:nm(f['PI·PO'])},
-    {k:'bl', t:'B/L', ok:!!(f['B/L'] || r.bl || dk('B/L')), why:nm(f['B/L']) || (r.bl ? 'B/L ' + r.bl : '')},
+    {k:'bl', t:'B/L', ok:!!(f['B/L'] || dk('B/L')), part:!!r.bl, why:nm(f['B/L']) || (r.bl ? 'B/L 번호만 — 파일 전' : '')},   // 12/09 b: 서류 확인과 맞춤(번호만 있으면 일부)
     {k:'docs', t:f['원산지증명서'] ? 'CI·PL·CO' : 'CI·PL', ok:civ && pl, part:civ !== pl, why:[nm(f['Invoice']), nm(f['Packing List']), nm(f['원산지증명서'])].filter(Boolean).join(', ')},
     {k:'decl', t:io === 'E' ? '신고·수리' : '신고·수리', ok:!!(st.accept || (io !== 'E' && st.customs) || u.cleared || u.acceptedAt), part:!!(r.refNo || u.dclrNo), why:r.refNo ? '신고번호 ' + r.refNo : ''},
     {k:'settle', t:settleMode(r) === 'monthly' ? '월정산 인계' : '정산서', ok:!!st.settle || (settleMode(r) === 'monthly' && r.status === '완료'), why:st.settleBy || ''},
@@ -118,9 +118,9 @@ function flowHTML(r){
   const s = flowSteps(r); if(!s) return '';
   const last = s.map(x => x.ok).lastIndexOf(true), cur = s.findIndex((x, i) => !x.ok && i > last);
   return `<div class="flow-row" aria-label="업무 흐름">${s.map((x, i) => {
-    const cls = x.ok ? 'ok' : i < last ? 'skip' : i === cur ? 'cur' : 'todo';
+    const cls = x.ok ? 'fl-ok' : i < last ? 'fl-skip' : i === cur ? 'fl-cur' : 'fl-todo';   // 12/09 b: 전역 .todo 클래스와 겹치지 않게
     const tip = x.ok ? (x.why || '확인됨') : i < last ? '근거 없음(뒤 단계로 확인)' : i === cur ? '지금 단계' + (x.part ? ' — 일부만 확인' : '') : '아직';
-    return `<span class="fl ${cls}${x.part && !x.ok ? ' part' : ''}" title="${esc(x.t + ': ' + tip)}">${x.ok ? '✓ ' : ''}${esc(x.t)}</span>`;
+    return `<span class="fl ${cls}${x.part && !x.ok ? ' fl-part' : ''}" title="${esc(x.t + ': ' + tip)}">${x.ok ? '✓ ' : ''}${esc(x.t)}</span>`;
   }).join('<i class="fl-arr" aria-hidden="true">›</i>')}</div>`;
 }
 /* 12/09 대표 메일: 기록 카드에 늘 보이게 고정한 메일 한 통(r.pinMail) */
@@ -801,7 +801,7 @@ function lastActivity(r){
   return ds.sort().slice(-1)[0] || '';
 }
 function staleRecords(){
-  return db.records.filter(r => r.status !== '완료' && r.status !== '보류' && !(typeof waitHold === 'function' && waitHold(r))).map(r => ({r, n:bizDaysSince(lastActivity(r))})).filter(x => x.n >= STALE_DAYS).sort((a, b) => b.n - a.n);
+  return db.records.filter(r => r.status !== '완료' && r.status !== '보류' && !(typeof waitHold === 'function' && waitHold(r)) && !(typeof replyState === 'function' && (replyState(r) || {}).k === 'replied')).map(r => ({r, n:bizDaysSince(lastActivity(r))})).filter(x => x.n >= STALE_DAYS).sort((a, b) => b.n - a.n);
 }
 
 /* 11/22 ③: 종결 대기 — 결과 전달을 다른 경로로 했을 때 근거 남기기 / 업체가 결과 전달을 따로 받는 경우 */

@@ -11,6 +11,25 @@ const mmdd = s => String(s || '').slice(5, 10).replace('-', '/');
 /* 이력 시각(UTC 'Z')을 메일과 같은 한국 시각 'YYYY-MM-DDTHH:MM'으로 */
 const kst = at => /Z$|[+-]\d\d:\d\d$/.test(String(at || '')) ? new Date(at).toLocaleString('sv-SE', {timeZone:'Asia/Seoul'}).replace(' ', 'T').slice(0, 16) : String(at || '').replace(' ', 'T');
 
+/* ---- 12/09 문의 회신 상태 ----
+   신고 업무가 아닌 문의 기록(상담 유형, 또는 제목·첫 메일 제목에 문의·질의·검토 요청 등 — 신고번호·필증·수리 근거가 없는 것)은
+   메일로 상태를 정한다: 우리 답장이 마지막 받은 메일보다 뒤면 '회신 완료(추가 질의 대기)', 받은 메일이 더 뒤면 '회신 필요'(답장 뒤에 오면 '추가 질의').
+   회신 완료는 최종 완료가 아님 — 진행 중에 그대로 두되 조치 필요·무변동 경고에서는 빠지고, 추가 질의가 오면 저절로 '회신 필요'로 돌아온다. */
+const INQ_RE = /문의|질의|질문|검토\s*(요청|부탁|의뢰)|가능\s*(여부|한지|할지)|inquiry|enquiry|question|query/i;
+function hasDeclWork(r){ const st = stageOf(r), u = r.unipass || {}; return !!(r.refNo || (r.refs || []).some(x => x.kind === 'decl') || st.accept || st.customs || u.dclrNo || u.cleared || (r.certs || []).length || declIO(r)); }
+function isInquiryRec(r){
+  if(!r || r.status === '완료' || r.status === '보류' || hasDeclWork(r)) return false;
+  return r.type === '상담' || INQ_RE.test([r.title, ...(r.mails || []).slice(0, 2).map(m => m.subject)].join(' '));
+}
+function replyState(r){
+  if(!isInquiryRec(r)) return null;
+  const ms = r.mails || [], d = m => String(m.date || '').replace(' ', 'T'), mx = a => a.map(d).sort().slice(-1)[0] || '';
+  const inb = ms.filter(m => !isOwn(m.from)), out = ms.filter(m => isOwn(m.from));
+  if(!inb.length) return null;
+  const li = mx(inb), lo = mx(out);
+  if(lo && lo > li) return {k:'replied', at:lo, n:out.length};
+  return {k:'need', since:li, follow:out.some(m => d(m) < li)};
+}
 /* ---- 대기 상대방 ---- */
 let replyCache = {stamp:'', map:new Map()};
 function replyWaitOf(r){                                                 // 회신 대기 목록(우리가 보낸 요청에 답 없음)에서 이 기록 것
@@ -196,6 +215,12 @@ function openTimeline(r){
 /* ---- 오늘 할 일 ---- */
 function caseTodayItems(mine, recLine){
   const out = [];
+  db.records.filter(r => r.status !== '완료' && r.status !== '보류' && mine(r)).forEach(r => {   // 12/09: 문의 기록 — 답장 안 한 문의·추가 질의
+    const rs = replyState(r); if(!rs || rs.k !== 'need') return;
+    const h = Math.max(0, (Date.now() - new Date(rs.since).getTime()) / 3600e3);
+    out.push({rid:r.id, lvl:rs.follow || h >= 24 ? 'act' : 'chk', pri:rs.follow ? 1.4 : 1.7, kind:rs.follow ? '추가 질의' : '문의 회신', title:`${rs.follow ? '회신 뒤 추가 질의 — 회신 필요' : '문의 — 회신 필요'} (${mmdd(rs.since)} ${String(rs.since).slice(11, 16)})`, sub:recLine(r),
+      acts:`<button class="mini strong" data-edit-rec="${esc(r.id)}">기록 보기</button>`});
+  });
   db.records.filter(r => r.status !== '완료' && r.wait && r.wait.who && mine(r)).forEach(r => {
     const w = r.wait, rep = waitReply(r), lbl = WAIT_PARTY[w.who] || w.who;
     if(rep) out.push({rid:r.id, lvl:'chk', pri:1.5, kind:'회신 옴', title:`${lbl} 메일: ${rep.subject || ''}`, sub:`${recLine(r)}${w.note ? ' · 기다린 것: ' + w.note : ''}`,

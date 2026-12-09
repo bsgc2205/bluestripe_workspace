@@ -746,11 +746,11 @@ tr.is-new td{background:var(--stamp-bg)}
 @media (min-width:861px){.client-grid.hist-first{grid-template-columns:minmax(0,6fr) minmax(0,5fr)}}   /* 11/22 d 업무 히스토리(넓게) · 처리 절차, 좁은 화면은 위아래(히스토리 먼저) */
 /* 12/09 업무 흐름·대표 메일 */
 .flow-row{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem;margin:.4rem 0 .15rem;font-size:.76rem}
-.flow-row .fl{border:1px solid var(--line);border-radius:999px;padding:.06rem .5rem;color:var(--muted)}
-.flow-row .fl.ok{color:var(--accent);border-color:var(--accent)}
-.flow-row .fl.cur{color:var(--chk);border-color:var(--chk);font-weight:700}
-.flow-row .fl.cur.part{border-style:dashed}
-.flow-row .fl.skip{opacity:.45;text-decoration:line-through}
+.flow-row .fl{flex:0 0 auto;border:1px solid var(--line);border-radius:999px;padding:.06rem .5rem;color:var(--muted)}
+.flow-row .fl.fl-ok{color:var(--accent);border-color:var(--accent)}
+.flow-row .fl.fl-cur{color:var(--chk);border-color:var(--chk);font-weight:700}
+.flow-row .fl.fl-part{border-style:dashed}
+.flow-row .fl.fl-skip{opacity:.45;text-decoration:line-through}
 .flow-row .fl-arr{font-style:normal;color:var(--muted)}
 .pin-mail{margin:.3rem 0;font-size:.85rem}
 .rec-mails li.pinned{background:var(--chip)}
@@ -769,3 +769,7 @@ dl.terms dd.warn{color:var(--stamp)}
 .terms-caution{margin:.3rem 0}
 .tag.warn{color:var(--stamp);border-color:var(--stamp)}
 table.rate-edit input,table.rate-edit select{width:100%;min-width:5rem}
+/* 12/09 문의 회신 완료(추가 질의 대기) */
+.status.reply{background:var(--chip);color:var(--settle);border:1px solid var(--settle)}
+.rec.b-reply{border-left:4px solid var(--settle);padding-left:.6rem}
+.band-dot.reply{background:var(--settle)}
