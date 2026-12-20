@@ -146,7 +146,8 @@ function caseNextBtn(r){
 }
 function linkChipsHTML(r){
   const chip = (id, pre) => { const x = db.records.find(y => y.id === id); return x ? `<button class="tag link-chip" data-edit-rec="${esc(x.id)}" title="${esc(x.title)}">${pre} ${esc(x.caseNo || x.title.slice(0, 20))}</button>` : ''; };
-  return (r.linkFrom ? chip(r.linkFrom, '← 상담') : '') + (r.linkTo || []).map(id => chip(id, '→ 이어짐')).join('') + (r.followOf ? chip(r.followOf, '← 원 사건') : '') + (r.follows || []).filter(x => x.rid).map(x => chip(x.rid, `→ ${x.kind} 후속`)).join('');   // 12/20 P1
+  const by = r.buyerId ? db.clients.find(c => c.id === r.buyerId) : null;   // 12/20 P2-2 해외 바이어
+  return (by ? `<button class="tag link-chip" data-go="client" data-id="${esc(by.id)}" title="${esc(r.buyerBy === 'manual' ? '직접 지정' : '자동: ' + (r.buyerWhy || ''))}">바이어 ${esc(by.name)}</button>` : '') + (r.linkFrom ? chip(r.linkFrom, '← 상담') : '') + (r.linkTo || []).map(id => chip(id, '→ 이어짐')).join('') + (r.followOf ? chip(r.followOf, '← 원 사건') : '') + (r.follows || []).filter(x => x.rid).map(x => chip(x.rid, `→ ${x.kind} 후속`)).join('');   // 12/20 P1
 }
 function recLedgerHTML(r){
   const refs = (r.refs || []).map(x => `<span class="ref" title="${esc((REF_KIND[x.kind] || '') + (x.why ? ' · ' + x.why : '') + (x.at ? ' · ' + x.at : ''))}">${hl(x.no)}</span>`).join('');

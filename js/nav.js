@@ -138,9 +138,18 @@ function checkGroups(){
   const pendN = pend.map((x, i) => ({x, i})).filter(({x}) => !(x.cands || []).some(id => db.records.some(r => r.id === id)));
   if(pendN.length) g.push({k:'pend', s:'미분류 자료', title:'자동 수집 미분류 자료', why:'신고번호·B/L이 없거나 업체를 알아보지 못한 Drive 자료', rows:pendN.map(({x, i}) => ({key:pk(x), t1:x.name, t2:`${x.kind} / ${x.path || ''} · ${x.created || ''}`, lvl:'ref',
     acts:`<select data-pend-client="${esc(pendKey(x))}"><option value="">업체 선택</option>${opts(sortedClients().map(c => [c.id, c.name]), x.sug || '')}</select>` + BTN.ok(`data-pend-apply="${esc(pendKey(x))}"`) + BTN.later(pk(x)) + BTN.no(`data-pend-drop="${esc(pendKey(x))}"`)}))});
-  const cm = db.records.filter(r => r.certMismatch && !r.certMismatch.ok);
-  if(cm.length) g.push({k:'cert', s:'필증 업체 다름', title:'필증의 업체가 기록과 다름', why:'다른 업체 필증이 이 기록에 붙었을 수 있습니다 — 틀리면 기록을 열어 자료를 옮기세요', rows:cm.map(r => ({key:'cert:' + r.id, t1:`${r.caseNo || ''} ${r.title}`, t2:`${clientName(r.clientId)} 기록 ← 필증 ${r.certMismatch.file} (${r.certMismatch.party})`, lvl:'chk',
-    acts:BTN.ok(`data-cm-ok="${esc(r.id)}"`, '확정(맞음)') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '연결 변경') + BTN.later('cert:' + r.id)}))});
+  /* 12/21 필증 업체·사건: 자동 재판단(certChk)에서 남은 예외만. 표시 전에 바뀐 기록은 미리 다시 봐서(저장 없이) 해소된 것은 뺌 */
+  const cm = db.records.filter(r => r.certMismatch && !r.certMismatch.ok && !(typeof certChk === 'function' && r.certChkSig !== certSig(r) && (certChk(r, {dry:true, force:true}) || {ex:[1]}).ex.length === 0));
+  const cmAct = r => { const m = r.certMismatch, f = (r.files || []).find(x => x.name === m.file), b = [];
+    if(m.kind === 'agency') b.push(BTN.ok(`data-cm-rel="${esc(r.id)}"`, '대행 관계 맞음'));
+    if(m.pm && (m.kind === 'party' || m.kind === 'agency' || m.kind === 'manual-client')) b.push(BTN.link(`data-cm-move="${esc(r.id)}"`, `${esc(clientName(m.pm))}(으)로 옮기기`));
+    if(m.kind === 'conflict' || m.kind === 'bundle'){ if(f) b.push(BTN.link(`data-file-mv="${esc(r.id)}|${esc(f.id)}"`, '필증 옮기기·떼기')); b.push(BTN.ok(`data-cm-ok="${esc(r.id)}|case"`, '같은 사건 맞음')); }
+    else b.push(BTN.ok(`data-cm-ok="${esc(r.id)}"`, '이대로 맞음'));
+    return b.join('') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('cert:' + r.id); };
+  const CMW = {conflict:'신고번호·B/L이 이 기록과 다른 필증 — 맞는 기록으로 옮기세요(옮기면 그 필증으로 채운 번호·세액·단계·자동 완료를 다시 판단)', bundle:'이 기록의 필증이 없는 묶음 파일 — 다른 업체 필증은 이미 각 기록으로 나눔', party:'필증 화주가 다른 등록 업체 — 기록 업체가 틀렸으면 옮기기', agency:'이 업체가 필증의 대행 역할 — 맞으면 ‘대행 관계 맞음’(같은 수출입·역할·화주 조합은 다음부터 자동)', 'manual-client':'사람이 지정한 업체와 필증 화주가 다름'};
+  if(cm.length) g.push({k:'cert', s:'필증 확인', title:'필증 업체·사건 예외(자동 재판단 뒤 남은 것)', why:'정상 포워더·대행 관계, 이미 바로잡힌 건은 자동으로 빠집니다 — 남은 건만 사유대로 처리', rows:cm.map(r => ({key:'cert:' + r.id, t1:`${r.caseNo || ''} ${r.title}`,
+    t2:`[${(typeof CERT_KIND_LAB !== 'undefined' && CERT_KIND_LAB[r.certMismatch.kind]) || '필증 업체 다름'}] ${r.certMismatch.why || `${clientName(r.clientId)} 기록 ← 필증 ${r.certMismatch.file} (${r.certMismatch.party})`}${r.certMismatch.n > 1 ? ` 외 ${r.certMismatch.n - 1}장` : ''} — ${CMW[r.certMismatch.kind] || '필증 파일 ' + (r.certMismatch.file || '')}`, lvl:'chk',
+    acts:cmAct(r)}))});
   const chkK = r => ['accept', 'customs', 'settle'].find(k => (r.stage || {})[k + 'Lv'] === 'chk' && (r.status !== '완료' || (r.stage || {})[k + 'Re']));   // 11/15 b: 근거가 빠진 완료 기록(Re)도
   const isColl = (r, k) => /^자동 수집/.test(String((r.stage || {})[k + 'By'] || ''));
   const chkAll = db.records.filter(r => chkK(r)), chk = chkAll.filter(r => !isColl(r, chkK(r))), coll = chkAll.filter(r => isColl(r, chkK(r)));
@@ -311,10 +320,28 @@ renderSidebarNow = function(){
 };
 document.addEventListener('click', e => {
   if(!db || e.target.closest('dialog')) return;
-  const b = e.target.closest('[data-case-bl],[data-cm-ok],[data-run-mail],[data-run-uni]'); if(!b) return;
+  const b = e.target.closest('[data-case-bl],[data-cm-ok],[data-cm-rel],[data-cm-move],[data-run-mail],[data-run-uni]'); if(!b) return;
   const d = b.dataset;
   if('caseBl' in d) openBlDialog(d.caseBl);
-  else if('cmOk' in d){ const r = db.records.find(x => x.id === d.cmOk); if(r && r.certMismatch){ r.certMismatch.ok = today(); addHist(r, '필증 업체 다름 — 확인함'); r.updatedAt = nowIso(); commit(); toast('확인함으로 표시했습니다.'); } }
+  else if('cmOk' in d){                                                 // 12/21: 이 업체(또는 같은 사건)로 직접 확인 — 업체가 바뀌면 다시 판단
+    const [id, how] = d.cmOk.split('|'), r = db.records.find(x => x.id === id); if(!r || !r.certMismatch) return;
+    const key = r.certMismatch.declNo ? String(r.certMismatch.declNo).split(',')[0].trim() : r.certMismatch.file;
+    r.certOk = {...(r.certOk || {}), [key]:{at:today(), by:me ? me.id : '', cid:r.clientId, kind:how === 'case' ? 'case' : 'party'}};
+    if(r.certMismatch.kind === 'bundle') r.certMismatch.ok = today();
+    addHist(r, `필증 확인 — ${how === 'case' ? '같은 사건 맞음' : '이 업체 맞음'}(직접)`); if(typeof certChk === 'function') certChk(r, {force:true}); r.updatedAt = nowIso(); commit(); toast('확인했습니다.');
+  }
+  else if('cmRel' in d){                                               // 대행 관계 학습: 수출입·이 업체·역할·주 역할 업체 — 사람이 확정한 것만
+    const r = db.records.find(x => x.id === d.cmRel), m = r && r.certMismatch; if(!m || m.kind !== 'agency' || !m.pm || !m.role) return;
+    const c = (r.certs || []).find(x => x.file === m.file && (x.declNo || '') === (m.declNo || '')) || {kind:caseCode(r.type)};
+    db.certRel = db.certRel || {}; db.certRel[certRelKey(c, r.clientId, m.role, m.pm)] = {at:today(), by:me ? me.id : '', rec:r.id}; db.certRelV = (db.certRelV || 0) + 1;
+    addHist(r, `대행 관계 확정: ${clientName(r.clientId)} = 필증 ${m.role}, ${m.prim} ${clientName(m.pm)} — 같은 조합은 다음부터 자동`); certChk(r, {force:true}); r.updatedAt = nowIso(); if(typeof certChkAll === 'function'){ histAutoDepth++; try{ certChkAll(); } finally { histAutoDepth--; } } commit();
+    const n = db.records.filter(x => x.certMismatch && !x.certMismatch.ok).length; toast(`대행 관계를 기억했습니다. 남은 필증 확인 ${n}건.`);
+  }
+  else if('cmMove' in d){
+    const r = db.records.find(x => x.id === d.cmMove), m = r && r.certMismatch, to = m && db.clients.find(c => c.id === m.pm); if(!to) return;
+    if(!confirm(`이 기록을 ${to.name}(으)로 옮길까요? 의뢰처·청구처·담당자·이력은 그대로 둡니다.`)) return;
+    certMoveRec(r, to, `필증 ${m.prim || ''} ${to.name}(직접)`, false); certChk(r, {force:true}); commit(); toast(`${to.name}(으)로 옮겼습니다.`);
+  }
   else if('runMail' in d) loadMail(true);
   else if('runUni' in d){ toast('UNI-PASS로 진행 중 수입·수출 건을 확인합니다…'); refreshCustoms(true).then(() => { renderView(); toast('UNI-PASS 확인을 마쳤습니다.'); }); }
 });

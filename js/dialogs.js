@@ -86,6 +86,7 @@ function openRecord(r, preset = {}){
         <label>의뢰처 (포워더) <span class="hint">이 건을 보낸 포워더 — 직거래면 비움</span><select name="via">${opts([['', '직거래 (없음)'], ...fwdClients().map(f => [f.id, f.name])], rec.via || '')}</select></label>
         <label>청구처 <span class="hint">${typeof billStOf === 'function' && rec.billTo ? esc(ST_LAB[billStOf(rec)] + (rec.billWhy ? ' — ' + rec.billWhy : '')) + (billStOf(rec) === 'sure' ? '' : ' · 고르면 수동 확인') : '건마다 다를 수 있음'}</span><select name="billTo">${opts([['', '정하지 않음 (자동)'], ['self', '화주에 청구'], ['via', '포워더에 청구']], rec.billTo || '')}</select></label>
       </div>` : ''}
+      ${typeof buyerClients === 'function' && buyerClients().length ? `<div class="row2"><label>해외 바이어 <span class="hint">${rec.buyerId ? esc(rec.buyerBy === 'manual' ? '직접 지정' : '자동: ' + (rec.buyerWhy || '')) : '수출 건 — 필증 구매자·수하인 표기로 자동'}</span><select name="buyerId">${opts([['', '없음 / 자동'], ...buyerClients().map(c => [c.id, c.name])], rec.buyerId || '')}</select></label></div>` : ''}
       <label>제목<input name="title" required value="${esc(rec.title)}" placeholder="예: 미국산 유기농 옥수수분말 수입통관"></label>
       <p class="hint sim-hint" data-x="simHint" hidden></p>
       <label>진행 요약<textarea name="summary" rows="4" placeholder="진행 순서, 제출 서류, 소요 기간 등. 완료 시 비워 두면 체크리스트로 자동 작성됩니다.">${esc(rec.summary)}</textarea></label>
@@ -155,6 +156,7 @@ function openRecord(r, preset = {}){
         tags: fd.get('tags').split(',').map(x => x.trim()).filter(Boolean), links, assignee: fd.get('assignee') || '', updatedAt: t,
         reqApreNo: String(fd.get('reqApreNo') || '').trim(),
         reqRqstNo: String(fd.get('reqRqstNo') || '').trim(),
+        ...(fd.has('buyerId') && (fd.get('buyerId') || '') !== (rec.buyerId || '') ? (fd.get('buyerId') ? {buyerId:fd.get('buyerId'), buyerBy:'manual', buyerWhy:'기록 창에서 지정'} : {buyerId:'', buyerBy:'manual', buyerWhy:'기록 창에서 지움'}) : {}),   // 12/20 P2-2
         ...(fd.has('via') ? (() => { const v = fd.get('via') || '', b = fd.get('billTo') || ''; const o = {via:v, viaOff:!v && !!rec.via ? true : rec.viaOff || false, ...(v !== (rec.via || '') ? {viaBy:v ? 'manual' : '', viaSt:v ? 'sure' : '', viaWhy:v ? '기록 창에서 직접 지정' : '', viaCands:null} : {})};   // 11/21: 사람이 고친 의뢰처는 확정
           if(b !== (rec.billTo || '')){ Object.assign(o, {billTo:b, billBy:b ? 'manual' : '', billSt:b ? 'sure' : '', billWhy:b ? '기록 창에서 직접 지정' : '', billRef:null}); }
           else if(v !== (rec.via || '') && rec.billTo){ if(!v) Object.assign(o, {billTo:'', billBy:'', billSt:'', billWhy:'', billRef:null}); else if(rec.billBy === 'manual' && rec.billTo === 'via') Object.assign(o, {billSt:'re', billWhy:'의뢰처가 바뀜 — 포워더 청구를 사람이 정했던 건'}); else Object.assign(o, {billTo:'', billBy:'', billSt:'', billWhy:'', billRef:null}); }   // F5: 의뢰처 바뀌면 청구처 재검토
@@ -640,7 +642,7 @@ function openClient(c){
         <label>담당자<input name="contact" value="${esc(cl.contact)}" placeholder="부서, 직함 정도만"></label>
         <label>대표자 (사유서용)<input name="rep" value="${esc(cl.rep || '')}"></label>
         <label>정산 방식<select name="settleMode">${opts([['each', '건별 청구 (정산서 메일 = 청구 완료)'], ['advance', '전도금 (예상경비 청구 없이 신고·납부 후 정산서로 종결)'], ['monthly', '월정산 (업무 종결 때 월정산 목록으로 인계)']], cl.settleMode || 'each')}</select></label>
-        <label>업체 구분<select name="role">${opts([['', '자동 (업종에 포워더·물류면 포워더)'], ['shipper', '화주'], ['fwd', '포워더']], cl.role || '')}</select></label>
+        <label>업체 구분<select name="role">${opts([['', '자동 (업종에 포워더·물류면 포워더)'], ['shipper', '화주'], ['fwd', '포워더'], ['buyer', '해외 바이어 (수출 구매자·수하인 — 사건 업체로 잡지 않음)']], cl.role || '')}</select></label>
         <label>기본 청구처 <span class="hint">포워더 의뢰 건</span><select name="billDefault">${opts([['', '지정 안 함 (건마다)'], ['self', '화주에 청구'], ['via', '포워더에 청구']], cl.billDefault || '')}</select></label>
         <label>관세 납부 방식 <span class="hint">${cl.payAuto && cl.payAuto.mode === 'monthly' ? `자동 판단: 월별납부고지서 메일 ${esc(cl.payAuto.last || '')}` : '자동: 월별납부고지서를 보낸 메일로 판단'}</span><select name="payMode">${opts([['', '자동'], ['each', PAY_MODE.each], ['monthly', PAY_MODE.monthly]], cl.payMode || '')}</select></label>
         <label>부가세 납부유예 <span class="hint">${cl.vatDeferAuto ? `자동: 필증에 납부유예 표시(${esc(cl.vatDeferAuto.declNo || '')})` : '자동: 필증의 납부유예 표시·징수형태 14로 판단'}</span><select name="vatDefer">${opts([['', '자동'], ['on', '납부유예 업체 (수입 때 부가세 안 냄)'], ['off', '아님']], cl.vatDefer || '')}</select></label>

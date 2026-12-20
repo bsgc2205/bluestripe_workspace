@@ -821,3 +821,24 @@ table.rate-edit input,table.rate-edit select{width:100%;min-width:5rem}
   .nav-tabs{display:none!important}
   .wk-tbl th:last-child,.wk-tbl tr:not(.wk-memo):not(.wk-sep) td:last-child{display:none}
 }
+/* 12/20 P2-2 업무일지 업체별 보고 */
+.wk-cli{border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;margin:.45rem 0}
+.wk-cli-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem}
+.wk-auto{color:var(--muted);font-size:.86rem;flex:1 1 16rem}
+.wk-rep{display:grid;grid-template-columns:7.5rem 1fr;gap:.15rem .6rem;margin:.4rem 0 0;font-size:.9rem}
+.wk-rep dt{font-weight:600;color:var(--muted)}
+.wk-rep dd{margin:0}
+.wk-rpf{display:grid;gap:.35rem;margin-top:.4rem}
+.wk-rpf label{display:grid;gap:.15rem;font-size:.85rem;font-weight:600}
+.wk-rpf textarea{width:100%;font:inherit;font-weight:400}
+.wk-cms{margin:.3rem 0 0;font-size:.86rem}
+.wk-cases{margin-top:.35rem}
+.wk-cases>summary{cursor:pointer;font-size:.82rem;color:var(--muted)}
+/* 12/20 P2-2 선사 자료·자료실 원본 */
+.carrier-row{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;margin:.3rem 0;font-size:.85rem}
+.carrier-row .doc{background:var(--chip)}
+.lib-st{font-size:.78rem}
+.lib-st.bad{color:var(--danger,#b42318);font-weight:600}
+.lib-pick{max-height:16rem;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:.3rem;margin-top:.3rem}
+.lib-pick button{display:block;width:100%;text-align:left;margin:.1rem 0}
+@media print{.wk-cli{break-inside:avoid;border-color:#bbb}.wk-norep .wk-rep{display:none}}

@@ -94,7 +94,7 @@ const DOC_TYPES = [
   ['정산서', /정산서|청구서|debit note/i]
 ];
 const DEFAULT_DOCS = {'수입통관':['Invoice','Packing List','B/L'], '수출신고':['Invoice','Packing List']};
-function docTypes(name){ const n = String(name || '').replace(/[_.-]+/g, ' '), t = DOC_TYPES.filter(([, re]) => re.test(n)).map(t => t[0]); return /pro\s?forma/i.test(n) ? t.filter(x => x !== 'Invoice') : t; }   // 12/09: Proforma Invoice는 CI가 아님   // CI_PL처럼 한 파일에 여러 서류가 든 경우
+function docTypes(name){ const n = String(name || '').replace(/[_.-]+/g, ' '), t = DOC_TYPES.filter(([, re]) => re.test(n)).map(t => t[0]); return /pro\s?forma|freight\s*(invoice|bill)|운임\s*(청구|인보이스)|local\s*charge/i.test(n) ? t.filter(x => x !== 'Invoice') : t; }   // 12/20 P2-2: 선사 운임 인보이스도 CI가 아님   // 12/09: Proforma Invoice는 CI가 아님   // CI_PL처럼 한 파일에 여러 서류가 든 경우
 function docType(name){ return docTypes(name)[0] || ''; }
 /* 12/09 업무 흐름 표시: PI·PO → B/L → CI·PL(·CO) → 신고·수리 → 정산서 → 완료. 근거(첨부 이름·번호·UNI-PASS·정산서 메일)가 있는 단계만 ✓,
    뒤 단계가 끝났는데 근거가 없는 앞 단계는 '없음'(흐리게). 자동 완료 조건은 그대로(통관·청구·결과 전달 등) */
@@ -153,6 +153,42 @@ function docStatus(r){
   const list = req.map(x => ({...x, ok: x.done || !!found[x.type], file: found[x.type] || null}));
   const extra = Object.keys(found).filter(t => !list.some(x => x.type === t)).map(t => ({label:t, type:t, ok:true, file:found[t], extra:true}));
   return {list, extra};
+}
+/* ---------- 12/20 P2-2 선사 자료 = 사건 증빙 ----------
+   선사·포워더가 보낸 도착통지(A/N)·D/O·운임 청구·부킹/S/R·B/L 사본·서렌더·프리타임/보관료를 따로 모으지 않고 그 사건의 증빙으로 본다.
+   근거: 사건에 붙은 메일의 첨부 이름·Drive 자료 이름(어느 쪽이든), 외부에서 온 첨부 있는 메일의 제목. 종류마다 가장 최근 것 하나를 기록 아래 '선사 자료' 줄에.
+   선사는 메일 도메인·B/L 앞 4글자로 연락처(선사·항공사·포워더)에서 찾아 D/O 방법 등 메모를 함께 보임. 원본은 메일·Drive에 그대로(복사 저장 안 함) */
+const CARRIER_DOCS = [
+  ['도착통지(A/N)', /arrival\s*notice|(?<![a-z])a\s*\/\s*n(?![a-z])|도착\s*(통지|안내)|입항\s*(안내|통보)/i],
+  ['D/O', /(?<![a-z])d\s*\/\s*o(?![a-z])|delivery\s*order|화물\s*인도\s*지시/i],
+  ['운임·선사 비용', /freight\s*(invoice|bill|charge)|운임\s*(청구|인보이스|내역|계산)|local\s*charge|(?<![a-z])thc(?![a-z])|선사\s*(비용|청구)/i],
+  ['부킹·S/R', /booking\s*(confirm|note)|부킹\s*(확인|컨펌)|(?<![a-z])s\s*\/\s*r(?![a-z])|shipping\s*request|선적\s*요청서/i],
+  ['B/L 사본·서렌더', /surrender|서렌더|써렌더|telex\s*release|(b\s*\/?\s*l|선하증권)\s*(copy|사본|draft|초안)|seaway\s*bill/i],
+  ['프리타임·보관료', /free\s*time|프리\s*타임|demurrage|detention|보관료|체화료/i]
+];
+function carrierTypes(text){ const t = String(text || '').replace(/[_]+/g, ' '); return CARRIER_DOCS.filter(([, re]) => re.test(t)).map(x => x[0]); }
+function carrierDocs(r){
+  const found = {}, put = (type, x) => { if(!found[type] || (x.date || '') > (found[type].date || '')) found[type] = {type, ...x}; };
+  (r.mails || []).forEach(m => {
+    (m.files || []).forEach(n => carrierTypes(n).forEach(t => put(t, {date:m.date, name:n, mid:m.id, src:'mail'})));
+    if((m.files || []).length && (!isOwn(m.from) || m.fwdFrom)) carrierTypes(m.subject).forEach(t => put(t, {date:m.date, name:m.subject, mid:m.id, src:'mail'}));
+  });
+  (r.files || []).forEach(f => carrierTypes(f.name).forEach(t => put(t, {date:f.date || f.created || '', name:f.name, link:f.link, src:'drive'})));
+  return CARRIER_DOCS.map(x => found[x[0]]).filter(Boolean);
+}
+function carrierContact(r){
+  const cs = (db.contacts || []).filter(c => /선사|항공사|포워더/.test(c.cat || '')); if(!cs.length) return null;
+  const doms = new Set((r.mails || []).flatMap(m => typeof mailDomainsOf === 'function' ? mailDomainsOf(m) : []));
+  const byDom = cs.filter(c => { const d = (String(c.email || '').toLowerCase().match(/@([a-z0-9.-]+)/) || [])[1]; return d && doms.has(d); });
+  if(byDom.length === 1) return byDom[0];
+  const pre = typeof carrierOf === 'function' ? carrierOf(r.bl) : ''; if(!pre) return null;
+  const byPre = cs.filter(c => String(c.code || '').toUpperCase().split(/[,\s/]+/).includes(pre) || new RegExp(`\\b${pre}\\b`).test(String(c.name || '').toUpperCase()));
+  return byPre.length === 1 ? byPre[0] : null;
+}
+function carrierHTML(r){
+  const ds = carrierDocs(r); if(!ds.length) return '';
+  const ct = carrierContact(r);
+  return `<div class="carrier-row"><span class="hint">선사 자료</span>${ds.map(x => `<span class="doc ok" title="${esc(x.name)}">✓ ${esc(x.type)} ${esc(String(x.date || '').slice(5, 10).replace('-', '/'))}</span>`).join('')}${ct ? ` <button class="linkish" data-go="contacts" title="${esc([ct.phone, ct.note].filter(Boolean).join(' · '))}">${esc(ct.name)}</button>` : ''}</div>`;
 }
 function docsHTML(r){
   const {list, extra} = docStatus(r);
@@ -407,6 +443,7 @@ function doneBlockers(r){
     if(!paid){ const cs = stageOf(r).customs, due = open.length ? open[0].due : cs ? addPeriod(cs, 15, 'd') : '';
       out.push({k:'duty', t:open.length ? `관세 납부 확인 전(기한 ${open[0].due})` : '관세 납부 확인 전(납부 근거 없음 — UNI-PASS 납부 조회 대기)', due}); }
   }
+  if(r.certMismatch && !r.certMismatch.ok) out.push({k:'cert', t:`필증 확인 필요 — ${r.certMismatch.why || '필증 업체·사건 다름'}`});   // 12/21: 필증 예외가 남은 건은 자동 완료하지 않음
   const w = r.wait;
   if(w && w.who && !PAY_WAIT.test(`${w.note || ''} ${w.who}`) && !(typeof waitReply === 'function' && waitReply(r))) out.push({k:'wait', t:`대기 중(${(typeof WAIT_PARTY !== 'undefined' && WAIT_PARTY[w.who]) || w.who})${w.note ? ' — ' + w.note : ''}`});
   return out;

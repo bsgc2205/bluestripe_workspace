@@ -391,7 +391,7 @@ function officialName(c){ return String(((c.ext || {}).conm) || '').trim(); }
 function nameMismatch(c){ const o = officialName(c), v = (c.ext || {}).ntsv || {};
   if(o && dupNameKey(o) !== dupNameKey(c.name) && c.nameOk !== o) return true;
   return v.nameOk === false && (v.sent || {}).n === c.name && c.nameOk !== 'nts:' + c.name; }
-function clientState(c){ if(c.archived) return 'arch'; return (bizKey(c.bizNo) && bizValid(c.bizNo)) || String(c.ecm || '').trim() ? 'ok' : 'temp'; }
+function clientState(c){ if(c.archived) return 'arch'; if(c.role === 'buyer') return 'ok'; return (bizKey(c.bizNo) && bizValid(c.bizNo)) || String(c.ecm || '').trim() ? 'ok' : 'temp'; }
 function clientCleanCtx(){
   const bizCount = new Map(), recN = new Map(), last = new Map(), viaIds = new Set(), dup = new Map();
   db.clients.forEach(c => { const k = bizKey(c.bizNo); if(k && !c.archived) bizCount.set(k, (bizCount.get(k) || 0) + 1); });
@@ -402,6 +402,7 @@ function clientCleanCtx(){
 function clientIssues(c, X){
   if(c.archived) return [];
   const out = [], k = bizKey(c.bizNo), nts = ((c.ext || {}).nts || {}).cd;
+  if(c.role === 'buyer') return X.dup.has(c.id) ? ['similar'] : [];      // 12/20 P2-2 해외 바이어: 국내 사업자번호·기록 없음이 정상
   if(!k) out.push('nobiz'); else if(!bizValid(c.bizNo)) out.push('badbiz');
   if(k && X.bizCount.get(k) > 1) out.push('samebiz');
   if(nameMismatch(c)) out.push('name');
@@ -436,7 +437,7 @@ function clientCleanHTML(){
     acts.push(`<button class="mini" data-edit-client="${esc(c.id)}">수정</button>`);
     return `<tr><td><button class="linkish" data-go="client" data-id="${esc(c.id)}"><b>${esc(c.name)}</b></button>${officialName(c) && dupNameKey(officialName(c)) !== dupNameKey(c.name) ? `<div class="hint">공식 상호(UNI-PASS) <b>${esc(officialName(c))}</b></div>` : ''}${((c.ext || {}).ntsv || {}).nameOk === false && (c.ext.ntsv.sent || {}).n === c.name ? '<div class="hint">국세청: 상호만 다름(사업자번호·대표자·개업일 일치)</div>' : ((c.ext || {}).ntsv || {}).valid === '02' ? '<div class="hint">국세청: 대표자·개업일 불일치</div>' : ((c.ext || {}).ntsv || {}).valid === '01' ? '<div class="hint">국세청 진위 일치</div>' : ''}${(c.aliases || []).length ? `<div class="hint">별칭 ${esc(c.aliases.join(', '))}</div>` : ''}${d.length ? `<div class="hint">비슷: ${d.slice(0, 2).map(x => esc(x.c.name)).join(', ')}</div>` : ''}</td>
       <td>${c.bizNo ? `${esc(bizFmt(c.bizNo))}${bizKey(c.bizNo) && bizValid(c.bizNo) ? '' : ' <span class="kc-chip bad">검증 오류</span>'}` : '<span class="hint">-</span>'}${c.ecm ? `<div class="hint">통관부호 ${esc(c.ecm)}</div>` : ''}</td>
-      <td><span class="kc-chip${st[s]}">${CL_STATE[s]}</span></td><td>${c.role === 'fwd' || (!c.role && isFwd(c)) ? '포워더' : c.role === 'shipper' ? '화주' : '<span class="hint">-</span>'}</td>
+      <td><span class="kc-chip${st[s]}">${CL_STATE[s]}</span></td><td>${c.role === 'fwd' || (!c.role && isFwd(c)) ? '포워더' : c.role === 'shipper' ? '화주' : c.role === 'buyer' ? '해외 바이어' : '<span class="hint">-</span>'}</td>
       <td>${X.recN.get(c.id) || 0}${X.last.get(c.id) ? `<div class="hint">${esc(X.last.get(c.id))}</div>` : ''}</td>
       <td>${is.map(k => `<span class="tag chk">${esc(CC_ISSUE[k])}</span>`).join(' ') || (s === 'arch' ? `<span class="hint">${esc((c.archived || {}).why || '')} ${esc((c.archived || {}).at || '')}</span>` : '<span class="hint">문제 없음</span>')}</td>
       <td class="cc-acts">${acts.join('')}</td></tr>`;

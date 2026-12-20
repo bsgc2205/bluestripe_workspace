@@ -5,7 +5,7 @@
    청구처 자동: ① 이 건의 [청구서]·[정산서]·청구내역 직원 메일의 받는 사람 도메인 ② 같은 화주+포워더 조합의 지난 결정 ③ 화주 기본(c.billDefault)
    ④ 포워더 기본(f.billDefault) ⑤ 못 정하면 확인함 '청구처 미정'(최근 60일). 직접 고친 값(manual)은 바꾸지 않는다.
    의뢰처 자동: 메일 대화에 포워더 업체의 메일 도메인이 나오거나 포워더 이름이 제목에 있으면(기록 업체가 그 포워더가 아닐 때). */
-function isFwd(c){ if(!c) return false; if(c.role === 'fwd') return true; if(c.role === 'shipper') return false; return typeof isFwdClient === 'function' && isFwdClient(c); }
+function isFwd(c){ if(!c) return false; if(c.role === 'fwd') return true; if(c.role === 'shipper' || c.role === 'buyer') return false; return typeof isFwdClient === 'function' && isFwdClient(c); }
 function fwdClients(){ return db.clients.filter(isFwd); }
 function clientDomains(c){ return typeof dupDomains === 'function' ? dupDomains(c) : []; }
 function mailDomainsOf(m){ return (String([m.from, m.fwdFrom, m.to].join(' ')).toLowerCase().match(/@([a-z0-9.-]+\.[a-z]{2,})/g) || []).map(x => x.slice(1)).filter(d => !/bsgc\.co\.kr$/.test(d)); }
@@ -398,3 +398,49 @@ document.addEventListener('click', e => {
   if(!confirm('의뢰처·청구처 보정을 되돌릴까요? 보정 직후 그대로인 칸만 보정 전 값으로 돌아가고, 그 뒤 직접 고친 값은 그대로 둡니다.')) return;
   const u = undoRouteFix(); if(typeof logProc === 'function') logProc('move', `의뢰처·청구처 보정 되돌림 ${u.n}건${u.kept ? ` (그 뒤 고친 칸 ${u.kept}개 유지)` : ''}`); commit(); toast(`${u.n}건을 되돌렸습니다.${u.kept ? ` 그 뒤 고친 칸 ${u.kept}개는 그대로 두었습니다.` : ''}`);
 });
+
+/* ---------- 12/20 P2-2 해외 바이어 = 업체 역할 'buyer' ----------
+   해외 바이어(수출 건의 구매자·수하인)는 따로 목록을 두지 않고 업체로 등록해 '업체 구분: 해외 바이어'로 둔다.
+   · 사건 업체(화주)·의뢰처 판별(ccPre·findClient)에서 빠짐 — 수출 메일·필증에 바이어 이름이 있어도 화주로 잡히지 않음
+   · 수출 기록에 r.buyerId로 연결: 필증의 구매자, 제목·메일의 수하인 표기(C/·CNEE·BUYER…), 바이어 메일 도메인 중 등록 바이어 하나만 맞으면 자동(buyerBy 'auto').
+     후보가 둘 이상이면 정하지 않음(다른 처리는 그대로). 기록 창에서 직접 고른 값(manual)은 자동이 바꾸지 않음
+   · 바이어 업체 화면: 그 바이어로 나간 수출 건 목록. 업체 정리에서 사업자번호 없음·기록 없음 경고를 띄우지 않음 */
+const isBuyer = c => !!c && c.role === 'buyer';
+function buyerClients(){ return db.clients.filter(c => isBuyer(c) && !c.archived); }
+const bEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function buyerTerms(c){ return [c.name, ...(c.aliases || []), ...String(c.keyword || '').split(/[,;\n]+/)].map(x => String(x || '').trim().toLowerCase()).filter(x => x.length >= 3 && !x.startsWith('@')); }
+function buyerDoms(c){ return String(c.keyword || '').split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^@[a-z0-9.-]+\.[a-z]{2,}$/.test(x)).map(x => x.slice(1)); }
+function buyersIn(text){
+  const t = String(text || '').toLowerCase(); if(!t.trim()) return [];
+  return buyerClients().filter(c => buyerTerms(c).some(w => new RegExp(`(?<![a-z0-9가-힣])${bEsc(w)}(?![a-z0-9가-힣])`).test(t)));
+}
+function buyerOf(text){ const h = buyersIn(text); return h.length === 1 ? h[0] : null; }
+function buyerCands(r){
+  const why = new Map(), put = (c, w) => { if(c && !why.has(c.id)) why.set(c.id, w); };
+  (r.certs || []).filter(cd => cd.kind === 'E' && cd.partner).forEach(cd => buyersIn(cd.partner).forEach(c => put(c, `필증 구매자 ${cd.partner}`)));
+  const txt = [r.title, ...(r.mails || []).slice(0, 8).map(m => m.subject)].join(' \n ');
+  (typeof consigneeNames === 'function' ? consigneeNames(txt) : []).forEach(n => buyersIn(n).forEach(c => put(c, `수하인 표기 ${n}`)));
+  const doms = new Set((r.mails || []).flatMap(m => typeof mailDomainsOf === 'function' ? mailDomainsOf(m) : []));
+  buyerClients().forEach(c => { const d = buyerDoms(c).find(x => doms.has(x)); if(d) put(c, `메일 도메인 @${d}`); });
+  return [...why.entries()].map(([id, w]) => ({c:db.clients.find(x => x.id === id), why:w}));
+}
+function buyerLinkAll(){
+  const bs = buyerClients(); if(!bs.length) return 0;
+  const cut = addPeriod(today(), -120, 'd'); let n = 0;
+  db.records.forEach(r => {
+    if(r.buyerBy === 'manual' || !isExp(r) || (r.status === '완료' && (r.date || r.startDate || '') < cut)) return;
+    const cs = buyerCands(r); if(cs.length !== 1) return;
+    const {c, why} = cs[0]; if(r.buyerId === c.id) return;
+    r.buyerId = c.id; r.buyerBy = 'auto'; r.buyerWhy = why; r.updatedAt = nowIso(); addHist(r, `해외 바이어 연결(자동): ${c.name} — ${why}`); n++;
+  });
+  return n;
+}
+if(typeof evalStages === 'function'){ const _evB = evalStages; evalStages = function(...a){ const v = _evB.apply(this, a); try{ histAutoDepth++; buyerLinkAll(); }catch(e){ console.warn('buyerLinkAll', e); } finally { histAutoDepth--; } return v; }; }
+if(typeof viewClient === 'function'){ const _vcB = viewClient; viewClient = function(){
+  const html = _vcB(), c = db.clients.find(x => x.id === route.id); if(!isBuyer(c)) return html;
+  const rs = db.records.filter(r => r.buyerId === c.id).sort(byDateDesc), own = db.records.filter(r => r.clientId === c.id).length;
+  const sec = `<section class="items"><div class="sec-head"><h3>해외 바이어 — 이 바이어로 나간 수출 건 <span class="cnt">${rs.length}</span></h3></div>
+    <p class="hint">업체 구분이 ‘해외 바이어’라 메일·필증에서 화주로 잡지 않습니다. 필증 구매자·수하인 표기·메일 도메인(검색어에 @도메인)으로 수출 건에 자동 연결됩니다.${own ? ` <b>이 업체로 접수된 기록 ${own}건</b>은 실제 화주로 옮겨 주세요(기록 창 › 업체).` : ''}</p>
+    ${rs.length ? `<table class="grid"><thead><tr><th>날짜</th><th>화주</th><th>사건</th><th>상태</th><th>근거</th></tr></thead><tbody>${rs.slice(0, 60).map(r => `<tr><td>${esc(r.date || r.startDate || '')}</td><td>${esc(clientName(r.clientId))}</td><td><button class="linkish" data-edit-rec="${esc(r.id)}">${esc(r.caseNo || r.title)}</button></td><td>${esc(r.status)}</td><td class="hint">${esc(r.buyerBy === 'manual' ? '직접 지정' : r.buyerWhy || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 연결된 수출 건이 없습니다.</p>'}</section>`;
+  const k = html.indexOf('</header>'); return k < 0 ? sec + html : html.slice(0, k + 9) + sec + html.slice(k + 9);
+}; }

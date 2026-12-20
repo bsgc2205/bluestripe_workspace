@@ -229,16 +229,44 @@ function libRows(){
 function libTable(){
   const rows = libRows();
   if(!rows.length) return '<p class="empty">찾는 자료가 없습니다. ‘자료 추가’로 Drive 폴더·파일 링크를 넣어 주세요.</p>';
-  return `<div class="table-wrap"><table class="grid"><thead><tr><th>구분</th><th>자료</th><th>설명</th><th>수정</th><th></th></tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.cat)}</td><td>${safeUrl(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(x.title)}</strong></a>` : `<strong>${esc(x.title)}</strong>`}${/\/folders\//.test(x.url || '') ? ' <span class="hint">폴더</span>' : ''}</td><td class="pre">${esc(x.note || '')}</td><td class="hint">${esc(String(x.at || '').slice(0, 10))} ${esc(accountName(x.by || ''))}</td><td><button class="mini" data-lib-edit="${esc(x.id)}">수정</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="grid"><thead><tr><th>구분</th><th>자료</th><th>설명</th><th>수정</th><th></th></tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.cat)}</td><td>${safeUrl(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(x.title)}</strong></a>` : `<strong>${esc(x.title)}</strong>`}${/\/folders\//.test(x.url || '') ? ' <span class="hint">폴더</span>' : ''}</td><td class="pre">${esc(x.note || '')}</td><td class="hint">${esc(String(x.at || '').slice(0, 10))} ${esc(accountName(x.by || ''))}${libStHTML(x)}</td><td><button class="mini" data-lib-edit="${esc(x.id)}">수정</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+/* 12/20 P2-2 자료실 = Drive 원본 연결: 링크에서 Drive id를 뽑아 원본 상태(이름·수정일·삭제)를 하루 한 번 확인하고, 같은 원본을 두 번 연결하지 않게 함.
+   내용은 복사해 두지 않음(원본만). Drive에서 찾기는 BSGC-Backup 아래만. 상태: it.drive = {id, name, mod, gone, outside, at} — 바뀐 경우에만 저장 */
+function libDriveId(url){ const u = String(url || ''); const m = u.match(/\/(?:d|folders)\/([A-Za-z0-9_-]{10,})/) || u.match(/[?&]id=([A-Za-z0-9_-]{10,})/); return m ? m[1] : ''; }
+function libStHTML(x){
+  const d = x.drive; if(!d) return '';
+  if(d.gone) return '<div class="lib-st bad">원본 없음(삭제·이동) — 링크를 고치세요</div>';
+  if(d.outside) return `<div class="lib-st">BSGC-Backup 밖 원본${d.mod ? ' · 원본 수정 ' + esc(d.mod.slice(0, 10)) : ''}</div>`;
+  return `<div class="lib-st">원본 수정 ${esc(String(d.mod || '').slice(0, 10))}${d.name && d.name !== x.title ? ` · Drive 이름 ‘${esc(d.name)}’` : ''}</div>`;
+}
+function libDup(it, url){ const id = libDriveId(url); if(!id) return null; return (db.library || []).find(z => z !== it && libDriveId(z.url) === id) || null; }
+let libChecking = false;
+async function libCheck(silent){
+  const cfg = typeof syncCfg === 'function' ? syncCfg() : null, L = (db.library || []).filter(x => libDriveId(x.url));
+  if(!cfg || !L.length || libChecking) return;
+  libChecking = true;
+  try{
+    const res = await gasGet(cfg, {libmeta:[...new Set(L.map(x => libDriveId(x.url)))].join(',')});
+    if(!res || !res.ok){ if(!silent) toast('원본 확인 실패: ' + ((res && res.error) || '응답 없음') + ' (Apps Script 새 판 배포 필요할 수 있음)'); return; }
+    const by = {}; (res.items || []).forEach(y => by[y.id] = y); let ch = 0;
+    L.forEach(x => { const y = by[libDriveId(x.url)]; if(!y) return; const nd = {id:y.id, name:y.name || '', mod:y.modified || '', gone:!!y.gone, outside:!!y.outside};
+      const o = x.drive || {}; if(o.name !== nd.name || o.mod !== nd.mod || !!o.gone !== nd.gone || !!o.outside !== nd.outside){ x.drive = {...nd, at:today()}; ch++; } });
+    db.settings.libCheckAt = today();
+    if(ch) commit(); if(!silent) toast(`원본 ${L.length}건 확인${ch ? ` — 바뀐 것 ${ch}건 반영` : ''}${L.filter(x => (x.drive || {}).gone).length ? ` · 원본 없음 ${L.filter(x => (x.drive || {}).gone).length}건` : ''}`);
+    if(route.name === 'library') renderView();
+  }catch(e){ if(!silent) toast('원본 확인 실패: ' + e.message); }
+  finally{ libChecking = false; }
 }
 function viewLibrary(){
+  if(db.settings.libCheckAt !== today()) setTimeout(() => libCheck(true), 400);   // 하루 한 번 저절로
   const L = db.library || [], cats = ['전체', ...LIB_CATS.filter(k => L.some(x => x.cat === k))];
   return `<header class="client-head"><div><h2>자료실</h2><p class="client-meta">서류 양식·선사 자료·주요 HS·인코텀즈·국가별 요건 등 ${L.length}건 — 파일은 Drive에 두고 여기엔 링크만 모읍니다</p></div>
-      <div class="client-act"><button class="primary" data-lib-edit="">자료 추가</button></div></header>
+      <div class="client-act"><button class="ghost" data-lib-check>원본 확인</button><button class="primary" data-lib-edit="">자료 추가</button></div></header>
     <div class="chips">${cats.map(k => `<button class="chip${k === libCat ? ' on' : ''}" data-lib-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
     <div class="filters"><input id="libQ" type="search" placeholder="자료 이름·설명으로 찾기" style="max-width:420px"></div>
     <div id="libTable">${libTable()}</div>
-    <p class="hint">업체별 위임장·사업자등록증은 업체 화면의 ‘위임장’ 패널에 붙입니다. 내용이 바뀌면 Drive 파일을 고치고, 링크가 바뀌었을 때만 여기서 수정하세요.</p>`;
+    <p class="hint">업체별 위임장·사업자등록증은 업체 화면의 ‘위임장’ 패널에, 사건별 선사 자료(A/N·D/O·운임 등)는 그 기록의 메일·자료에 둡니다(기록 아래 ‘선사 자료’ 줄). 여기에는 공용 양식·참고 자료의 Drive 원본 링크만 — 내용이 바뀌면 Drive 파일을 고치고, 원본이 옮겨져 ‘원본 없음’이 뜨면 링크만 고치세요.</p>`;
 }
 function openLib(x){
   const isNew = !x, it = x || {id:uid(), cat:libCat !== '전체' ? libCat : LIB_CATS[0], title:'', url:'', note:''};
@@ -246,14 +274,34 @@ function openLib(x){
     title:isNew ? '자료 추가' : '자료 수정',
     body:`<div class="row2"><label>구분<select name="cat">${opts(LIB_CATS, it.cat)}</select></label><label>이름<input name="title" required value="${esc(it.title)}"></label></div>
       <label>Drive 링크 (폴더나 파일)<input name="url" value="${esc(it.url || '')}" placeholder="https://drive.google.com/…"></label>
+      <div class="btn-row"><input data-x="libQ" placeholder="Drive(BSGC-Backup)에서 이름으로 찾기" style="flex:1"><button type="button" class="ghost" data-x="libFind">Drive에서 찾기</button></div><div data-x="libRes"></div>
       <label>설명<textarea name="note" rows="3" placeholder="언제 쓰는지, 최종 확인일 등">${esc(it.note || '')}</textarea></label>`,
     onSave(fd){
       const v = k => String(fd.get(k) || '').trim(), url = v('url');
       if(url && !safeUrl(url)){ toast('https로 시작하는 링크를 넣어 주세요.'); return false; }
+      const dup = libDup(it, url); if(dup){ toast(`같은 Drive 원본이 이미 ‘${dup.title}’(${dup.cat})로 연결돼 있습니다 — 그 자료를 고쳐 주세요.`); return false; }
+      if(libDriveId(url) !== libDriveId(it.url)) delete it.drive;
       Object.assign(it, {cat:v('cat'), title:v('title'), url, note:v('note'), at:nowIso(), by:me ? me.id : '', updatedAt:nowIso()});
       db.library = db.library || []; if(isNew) db.library.push(it); toast('저장했습니다.');
     },
-    onDelete:isNew ? null : () => { if(!confirm(`‘${it.title}’ 링크를 지울까요? (Drive 파일은 그대로)`)) return false; db.library = db.library.filter(z => z !== it); }
+    onDelete:isNew ? null : () => { if(!confirm(`‘${it.title}’ 링크를 지울까요? (Drive 파일은 그대로)`)) return false; db.library = db.library.filter(z => z !== it); },
+    onOpen(f){
+      const q = f.querySelector('[data-x="libQ"]'), out = f.querySelector('[data-x="libRes"]');
+      const run = async () => {
+        const cfg = typeof syncCfg === 'function' ? syncCfg() : null, t = q.value.trim() || f.elements.title.value.trim();
+        if(!cfg){ out.innerHTML = '<p class="hint">이 PC에 Apps Script 주소·토큰이 없어 찾을 수 없습니다. 링크를 붙여 넣어 주세요.</p>'; return; }
+        if(t.length < 2){ out.innerHTML = '<p class="hint">두 글자 이상 넣어 주세요.</p>'; return; }
+        out.innerHTML = '<p class="hint">찾는 중…</p>';
+        try{
+          const res = await gasGet(cfg, {libfind:t});
+          if(!res || !res.ok){ out.innerHTML = `<p class="hint">${esc((res && res.error) || '찾지 못했습니다')} (Apps Script 새 판 배포 필요할 수 있음)</p>`; return; }
+          out.innerHTML = (res.items || []).length ? `<div class="lib-pick">${res.items.map((y, i) => `<button type="button" class="ghost" data-i="${i}">${y.folder ? '📁 ' : ''}${esc(y.name)} <span class="hint">${esc(String(y.modified || '').slice(0, 10))}${libDup(it, y.url) ? ' · 이미 연결됨' : ''}</span></button>`).join('')}</div>` : '<p class="hint">BSGC-Backup 안에서 찾지 못했습니다.</p>';
+          out.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const y = res.items[+b.dataset.i]; f.elements.url.value = y.url; if(!f.elements.title.value.trim()) f.elements.title.value = y.name.replace(/\.[a-z0-9]{2,5}$/i, ''); out.innerHTML = `<p class="hint">고름: ${esc(y.name)}</p>`; });
+        }catch(e){ out.innerHTML = `<p class="hint">찾지 못했습니다: ${esc(e.message)}</p>`; }
+      };
+      f.querySelector('[data-x="libFind"]').onclick = run;
+      q.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); run(); } });
+    }
   });
 }
 

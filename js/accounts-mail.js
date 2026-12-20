@@ -1336,6 +1336,7 @@ function openFileMove(rid, fid){
       if(!fd.get('to')){ toast('옮길 기록이나 ‘연결만 끊기’를 고르세요.'); return false; }
       const to = db.records.find(x => x.id === fd.get('to')) || null, why = String(fd.get('why') || '').trim();
       r.files = r.files.filter(x => x.id !== fid);
+      if(typeof certDetach === 'function') (r.certs || []).filter(c => c.file === f.name).forEach(c => certDetach(r, c, '필증 옮김·뗌'));   // 12/21 ⑦ 그 필증으로 채운 번호·세액·자동 완료 다시 판단
       if(r.certRead && r.certRead[fid]) delete r.certRead[fid];
       db.fileBlock = db.fileBlock || {}; db.fileBlock[fid] = [...new Set([...(db.fileBlock[fid] || []), r.id])];   // 11/15 b: 이 기록에 자동으로 다시 붙지 않게
       if(f.link && !(r.files || []).some(x => x.link === f.link)) r.links = (r.links || []).filter(u => u !== f.link);

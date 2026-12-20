@@ -134,7 +134,7 @@ function recordHTML(r, o = {}){
   const band = recBand(r), dsHtml = o.compact ? '' : docsHTML(r), missDocs = /class="doc miss"/.test(dsHtml), guide = active && !o.compact ? guideHTML(r) : '';
   const guideTop = guide && !(r.checklist || []).length;               // 막 시작한 건(체크리스트 없음)은 유사 업무 가이드를 바로 보여 줌
   const flow = o.compact ? '' : flowHTML(r);                          // 12/09 PI·PO → B/L → CI·PL → 신고·수리 → 정산서 → 완료
-  const moreInner = o.compact ? '' : mailsHTML(r) + (missDocs && !flow ? '' : dsHtml) + (guideTop ? '' : guide) + tags + linkHtml + stageWhyHTML(r) + filesHTML(r);   // 12/09: customs@ 메일을 맨 위로
+  const moreInner = o.compact ? '' : mailsHTML(r) + (missDocs && !flow ? '' : dsHtml) + (typeof carrierHTML === 'function' ? carrierHTML(r) : '') + (guideTop ? '' : guide) + tags + linkHtml + stageWhyHTML(r) + filesHTML(r);   // 12/09: customs@ 메일을 맨 위로
   const nM = (r.mails || []).length, nF = (r.files || []).filter(f => f.name).length;
   const more = moreInner.trim() ? `<details class="more" data-more-rec="${esc(r.id)}"${moreOpen.has(r.id) ? ' open' : ''}><summary>더보기${nM ? ` · 메일 ${nM}` : ''}${nF ? ` · 자료 ${nF}` : ''}${guide && !guideTop ? ' · 유사 업무' : ''}</summary>${moreInner}</details>` : '';
   return `<article class="rec b-${band.k}${r.special ? ' sp' : ''}" title="${esc(band.t)}">
@@ -771,7 +771,7 @@ function findClient(text){ const b = clientCands(text); return b.length === 1 ? 
 let ccMemo = {k:'', v:[]};
 function ccPre(){
   const k = tickKey(); if(ccMemo.k === k) return ccMemo.v;
-  const v = db.clients.map(c => {
+  const v = db.clients.filter(c => c.role !== 'buyer').map(c => {           // 12/20 P2-2: 해외 바이어는 사건 업체(화주·의뢰처)로 판별하지 않음 — buyerOf로 따로
     const kws = kwList(c), nk = nameKey(c.name);
     return {c, doms:kws.filter(x => x.startsWith('@') && !FREE_MAIL.includes(x.slice(1))),
       mails:confirmedContacts(c).map(p => String(p.email || '').toLowerCase().trim()).filter(e => e.includes('@')),   // 11/16 A4: 확정 담당자만 — 공용 메일이어도 주소 전체가 같으면 인정
