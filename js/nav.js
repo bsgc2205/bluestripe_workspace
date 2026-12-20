@@ -9,7 +9,7 @@ const NAV = [
   {k:'cases', go:'active', tabs:[['active', '진행 중'], ['check', '확인함'], ['mail', 'customs@ 메일']]},
   {k:'clients', go:'clientlist', tabs:[['clientlist', '거래업체 리스트'], ['contacts', '연락처']]},
   {k:'docs', go:'manual', tabs:[['manual', '업무 매뉴얼'], ['inquiries', '세관 질의 DB'], ['itemdb', '품목 DB'], ['library', '자료실'], ['tools', '도구']]},
-  {k:'admin', go:'weekly', tabs:[['weekly', '주간 업무일지'], ['calendar', '일정·휴가'], ['report', '월간 리포트'], ['rates', '수수료 요율표'], ['inbox', '자동 수집'], ['status', '수집 상태'], ['accounts', '계정 관리']]}
+  {k:'admin', go:'weekly', tabs:[['weekly', '업무일지', ['weekly', 'report']], ['calendar', '일정', ['calendar']], ['status', '시스템 관리', ['status', 'inbox']], ['accounts', '설정', ['accounts', 'rates']]]}   // 12/20 P2: 관리 7개 → 4개(예전 화면 주소는 그대로, 묶음 안에서 아래 탭)
 ];
 const TOOL_ROUTES = ['fee', 'quote', 'bl'];
 function navOf(name){
@@ -17,7 +17,7 @@ function navOf(name){
   if(name === 'common') return NAV[3];
   if(TOOL_ROUTES.includes(name)) return NAV[3];
   if(name === 'alerts') return NAV[1];                                     // 11/20: 알림 화면은 확인함에서 여는 상세
-  return NAV.find(n => n.tabs.some(t => t[0] === name)) || null;
+  return NAV.find(n => n.tabs.some(t => t[0] === name || (t[2] || []).includes(name))) || null;
 }
 function navTabsHTML(){
   const n = navOf(route.name);
@@ -25,11 +25,15 @@ function navTabsHTML(){
   const cur = TOOL_ROUTES.includes(route.name) ? 'tools' : route.name === 'common' ? 'manual' : route.name === 'alerts' ? 'check' : route.name;
   const cnt = {check:checkCount(), mail:0, alerts:openAlerts().length, inbox:(db.collectPending || []).length,
     status:runFails().length, '@wait':mailCache && typeof waitSummary === 'function' ? waitSummary().n : 0};
-  const tab = ([k, l]) => (k === 'accounts' && !isAdmin()) ? '' : k === '@wait'
+  const SUB = {weekly:'주간', report:'월간', status:'수집 상태', inbox:'자동 수집', accounts:'계정·보안', rates:'수수료 요율표', calendar:'일정·휴가'};   // 12/20 P2 묶음 안 탭
+  const grp = n.tabs.find(t => t[0] === cur || (t[2] || []).includes(cur));
+  const subs = grp && grp[2] && grp[2].length > 1 ? grp[2].filter(k => k !== 'accounts' || isAdmin()) : [];
+  const subBar = subs.length > 1 ? `<div class="nav-tabs sub">${subs.map(k => `<button class="nav-tab sm${route.name === k ? ' on' : ''}" data-go="${k}">${SUB[k] || k}${cnt[k] ? ` <span class="cnt${k === 'status' ? ' warn' : ''}">${cnt[k]}</span>` : ''}</button>`).join('')}</div>` : '';
+  const tab = ([k, l, g]) => g ? `<button class="nav-tab${grp && grp[0] === k ? ' on' : ''}" data-go="${k === 'accounts' && !isAdmin() ? 'rates' : k}">${l}${(g || []).reduce((s, x) => s + (cnt[x] || 0), 0) ? ` <span class="cnt${g.includes('status') ? ' warn' : ''}">${(g || []).reduce((s, x) => s + (cnt[x] || 0), 0)}</span>` : ''}</button>` : k === '@wait'
     ? `<button class="nav-tab" data-wait-list>${l}${cnt[k] ? ` <span class="cnt">${cnt[k]}</span>` : ''}</button>`
     : `<button class="nav-tab${cur === k ? ' on' : ''}" data-go="${k}">${l}${cnt[k] ? ` <span class="cnt${['check', 'status'].includes(k) ? ' warn' : ''}">${cnt[k]}</span>` : ''}</button>`;
   const tools = cur === 'tools' ? `<div class="nav-tabs sub">${[['fee', '수수료 계산'], ['quote', '운임 견적'], ['bl', 'B/L 조회']].map(([k, l]) => `<button class="nav-tab sm${route.name === k ? ' on' : ''}" data-go="${k}">${l}</button>`).join('')}<button class="nav-tab sm" data-letter>사유서 작성</button></div>` : '';
-  return `<div class="nav-tabs" role="tablist">${n.tabs.map(tab).join('')}</div>${tools}`;
+  return `<div class="nav-tabs" role="tablist">${n.tabs.map(tab).join('')}</div>${tools}${subBar}`;
 }
 function viewTools(){
   const card = (go, t, d) => `<button class="tool-card" ${go}><strong>${t}</strong><span class="hint">${d}</span></button>`;
@@ -63,7 +67,7 @@ const ago = iso => { if(!iso) return ''; const h = hrsAgo(iso); return h < 1 ? '
 const kstT = t => !t ? '' : isUtc(t) ? new Date(t).toLocaleString('sv-SE', {timeZone:'Asia/Seoul'}).slice(5, 16) : String(t).replace('T', ' ').slice(5, 16);
 function runFails(){
   const out = Object.entries(runStat).filter(([, s]) => s.err && (!s.ok || s.fail > s.ok)).map(([k, s]) => ({k, label:RUN_KEYS[k] || k, s}));
-  if(mailCollectorAt && collectorLagH() > 1) out.unshift({k:'collector', label:'메일 수집기 (사무실 PC)', s:{err:`${ago(mailCollectorAt)} 마지막 실행 — 사무실 PC 수집기 확인`}});
+  if(mailCollectorAt && collectorLagNowH() > 1) out.unshift({k:'collector', label:'메일 수집기 (수집기 PC)', s:{err:`${ago(mailCollectorAt)} 마지막 실행 — 수집기 PC 확인`}});
   if(typeof sync !== 'undefined' && ['fail', 'mismatch'].includes(sync.state)) out.push({k:'sync', label:'Drive 자동 저장', s:{err:sync.err || (sync.state === 'mismatch' ? '다른 열쇠의 Workspace — 오른쪽 위 저장 상태를 누르세요' : '저장 실패')}});
   return out;
 }
@@ -73,13 +77,14 @@ function viewStatus(){
     return `<tr class="${bad ? 'bad-row' : ''}"><td>${label}</td><td>${s && s.ok ? `${esc(kstT(s.ok))} <span class="hint">${ago(s.ok)}</span>` : '<span class="hint">기록 없음</span>'}</td>
       <td>${bad ? `<b class="bad">${s.fail ? esc(kstT(s.fail)) : '지금'}</b> ${esc(s.err)}${s.fails > 1 ? ` <span class="hint">(연속 ${s.fails}회)</span>` : ''}` : s && s.fail ? `<span class="hint">${esc(kstT(s.fail))} 이후 정상</span>` : '-'}</td><td class="hint">${note || ''}</td></tr>`;
   };
-  const lastMail = (mailCache || []).map(m => m.collectedAt || '').sort().slice(-1)[0] || '';
-  const coll = mailCollectorAt ? {ok:mailCollectorAt, ...(collectorLagH() > 1 ? {err:'1시간 넘게 실행 기록 없음', bad:true} : {})} : null;
+  const lastMail = (mailCache || []).map(m => m.collectedAt || '').sort().slice(-1)[0] || '', lastArr = (mailCache || []).map(m => String(m.date || '')).sort().slice(-1)[0] || '';
+  const lagN = collectorLagNowH(), coll = mailCollectorAt ? {ok:mailCollectorAt, ...(lagN > 1 ? {err:'1시간 넘게 실행 기록 없음 — 수집기 PC 확인', bad:true} : lagN > 0.5 ? {err:'30분 넘게 실행 기록 없음 — 자동으로 다시 확인 중', bad:true} : {})} : null;   // 12/20 P1: 수집기 실행과 메일 도착을 따로
   const sy = typeof sync !== 'undefined' ? {ok:sync.at || '', ...(['fail', 'mismatch'].includes(sync.state) ? {err:sync.err || (sync.state === 'mismatch' ? '다른 열쇠의 Workspace' : '저장 실패'), bad:true} : {})} : null;
   return `<header class="client-head"><div><h2>수집 상태</h2><p class="client-meta">자동으로 도는 일들의 마지막 성공·실패입니다. 메일 수집기는 서버 기준, 나머지는 <b>이 PC 기준</b>(이 PC에서 Workspace를 열어 둔 동안 실행된 것)입니다. 같은 자료는 파일 id·메일 id로 걸러 다시 수집해도 중복으로 들어가지 않습니다.</p></div>
       <div class="client-act"><button class="ghost" data-collect-now>Drive 지금 확인</button><button class="ghost" data-run-uni>UNI-PASS 지금 확인</button><button class="primary" data-run-mail>메일 다시 불러오기</button></div></header>
     <div class="table-wrap"><table class="grid status-grid"><thead><tr><th>작업</th><th>마지막 성공</th><th>실패</th><th>주기</th></tr></thead><tbody>
-      ${row('메일 수집기 (사무실 PC)', coll, `15분마다 · 최근 메일 ${lastMail ? esc(String(lastMail).slice(5, 16).replace('T', ' ')) : '없음'}`)}
+      ${row('메일 수집기 정상 실행 (수집기 PC)', coll, '15분마다 — 새 메일이 없어도 실행 기록이 남음')}
+      <tr><td>마지막 메일 도착</td><td>${lastArr ? `${esc(String(lastArr).slice(5, 16).replace('T', ' '))} <span class="hint">${ago(lastArr)}</span>` : '<span class="hint">없음</span>'}</td><td>-</td><td class="hint">메일 시각 기준 · 마지막 색인 ${lastMail ? esc(String(lastMail).slice(5, 16).replace('T', ' ')) : '없음'} — 메일이 뜸한 것은 장애가 아님</td></tr>
       ${row(RUN_KEYS.mail, runStat.mail, '로그인·메일 화면·15분마다')}
       ${row(RUN_KEYS.drive, runStat.drive, '매일 08시(수입·수출), 월 15시(BSGC-Backup)')}
       ${row(RUN_KEYS.cert, runStat.cert, '자동 수집 뒤 6개씩')}
@@ -88,6 +93,7 @@ function viewStatus(){
       ${row(RUN_KEYS.law, runStat.law, '7일마다')}
       ${row('Drive 자동 저장', sy, '고칠 때마다')}
     </tbody></table></div>
+    ${collGapHTML()}
     ${procLogHTML()}
     ${typeof autoCheckHTML === 'function' ? autoCheckHTML() : ''}
     <p class="hint">실패가 이어지면: 메일 수집기는 사무실 PC 확인, 그 밖에는 ‘데이터’ 창의 Apps Script 주소·이 PC 토큰과 인터넷 연결을 확인하세요. 오류 문구에 ‘인증키’·‘허용’이 있으면 관리자에게 알립니다.</p>`;
@@ -105,7 +111,7 @@ function procLogHTML(){
 /* 11/15: 확인함 처리 뜻 통일 — 확정(근거 보고 반영) · 연결 변경(기록·업체 바꿈) · 나중에(날짜까지 숨김) · 업무 아님(목록에서 빼되 '나중에·제외' 탭에서 복구)
    종류별 탭 + 20건 페이지. 행마다 key가 있어 '나중에'를 기억한다(db.checkLater). */
 const CHK_PAGE = 20;
-const CHK_BUNDLES = [['link', '메일·자료 연결', ['mail', 'nocl', 'amb', 'pend', 'cert', 'recdup', 'viachk']], ['stage', '업무 단계', ['collchk', 'ledger', 'typechk', 'procpick', 'pver', 'doneblk', 'billtbd', 'loaddue']], ['money', '정산·관세', ['stlduty', 'stlun', 'stlmiss', 'expstmt']], ['ask', '문의 회신', ['rvdraft']], ['etc', '알림·기타', []]];   // 11/20
+const CHK_BUNDLES = [['link', '메일·자료 연결', ['mail', 'nocl', 'amb', 'pend', 'cert', 'recdup', 'viachk']], ['stage', '업무 단계', ['collchk', 'ledger', 'typechk', 'procpick', 'pver', 'doneblk', 'billtbd', 'loaddue', 'recon']], ['money', '정산·관세', ['stlduty', 'stlun', 'stlmiss', 'expstmt']], ['ask', '문의 회신', ['rvdraft']], ['etc', '알림·기타', []]];   // 11/20
 function chkBundleOf(k){ if(k === 'off') return 'off'; const b = CHK_BUNDLES.find(x => x[2].includes(k)); return b ? b[0] : 'etc'; }
 let checkTab = '', checkPage = 0;
 const BTN = {
@@ -193,7 +199,7 @@ function checkGroups(){
   if(typeof expStmtDue === 'function'){                                     // 12/20 ②: 월 수출내역서
     const es = expStmtDue();
     if(es.length) g.push({k:'expstmt', s:'수출내역서', title:'월 수출내역서 — 보낸 메일이 아직 없음', why:'수출은 건별 정산서 대신 월말에 수출(통관)내역서를 화주에게 보내 그달 진행 건을 확인합니다. customs@가 받는(참조) 내역서 메일이 오면 저절로 빠지고, 그 달 수출 건이 청구 완료(월 내역서)로 바뀝니다',
-      rows:es.map(x => ({key:`exps:${x.c.id}:${x.ym}`, t1:`${x.c.name} · ${+x.ym.slice(5)}월 수출내역서`, t2:`그 달 수출 ${x.n}건${x.late ? ' — 지난달 분, 발송 확인 필요' : ' — 이번 달 말일 발송'}`, lvl:x.late ? 'act' : 'chk',
+      rows:es.map(x => ({key:`exps:${x.c.id}:${x.ym}`, t1:`${x.c.name} · ${+x.ym.slice(5)}월 수출내역서`, t2:x.sent ? `내역서 보낸 뒤 수리된 수출 ${x.n}건 — 추가 발송·포함 여부 대조` : `수리된 수출 ${x.n}건${x.late ? ' — 지난달 분, 내역서 메일 없음' : ' — 이번 달 말일 발송'}`, lvl:x.late ? 'act' : 'chk',
         acts:BTN.ok(`data-expstmt-set="${esc(x.c.id)}|${esc(x.ym)}"`, '보냄으로 표시') + BTN.link(`data-go="client" data-id="${esc(x.c.id)}"`, '업체 화면') + BTN.later(`exps:${x.c.id}:${x.ym}`)}))});
   }
   { const cut = addPeriod(today(), -30, 'd');                               // 12/20 ②: 수입 — 통관 뒤 30일 지났는데 정산서 발송 근거 없음(돈이 걸려 자동 완료하지 않음)
@@ -207,6 +213,7 @@ function checkGroups(){
         return {key:'ld:' + r.id, t1:`${r.caseNo || ''} ${r.title}`.trim(), t2:`${clientName(r.clientId)} · 적재기한 ${d.due} (${n < 0 ? -n + '일 지남' : 'D-' + n})${r.status === '완료' ? ' · 업무는 완료' : ''}`, lvl:n < 0 ? 'act' : 'chk',
           acts:BTN.ok(`data-dl-done="${esc(r.id)}|${esc(d.id)}"`, '선적 확인함') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('ld:' + r.id)}; })});
   }
+  if(typeof reconRows === 'function'){ const rc = reconRows(); if(rc.length) g.push({k:'recon', s:'누락 대조', title:'누락 대조 — 등록 안 된 신고·근거 없이 완료한 건', why:'메일·필증·정산서·납부 자료와 기록을 맞춰 본 결과입니다. 기록이 생기거나 근거가 들어오면 저절로 빠집니다. 진행 중 건은 종결 대기·정산서 미발송 묶음에서 봅니다.', rows:rc}); }   // 12/20 P1
   if(typeof settleCheckGroups === 'function') settleCheckGroups(g);   // 11/19 정산서
   { const al = openAlerts().filter(a => a.kind !== 'ledger').sort((a, b) => String(b.at).localeCompare(String(a.at)));   // 11/20: '확인 알림' 화면을 확인함으로 합침(법령·요건·관세율·업체 정보 등)
     if(al.length) g.push({k:'alerts', s:'알림', title:'확인 알림 — 법령·요건·관세율·업체 정보 변경', why:'공공데이터·자동 처리에서 바뀐 점입니다. 자세한 내용·지난 알림은 ‘알림 화면’에서', rows:al.map(a => ({key:'alert:' + a.id, t1:`[${(typeof EXT_NAMES !== 'undefined' && EXT_NAMES[a.kind]) || a.kind}] ${a.title}`, t2:String(a.text || '').split('\n')[0].slice(0, 160), lvl:'chk',
@@ -313,6 +320,34 @@ document.addEventListener('click', e => {
 });
 /* 11/20: ⑤ 관리에 '!'(수집 실패)가 있으면 메뉴를 눌렀을 때 바로 수집 상태로 */
 document.addEventListener('click', e => {
-  const b = db && e.target.closest('.side-link[data-go="report"]'); if(!b || !runFails().length) return;
+  const b = db && e.target.closest('.side-link[data-go="weekly"]'); if(!b || !runFails().length) return;
   e.stopImmediatePropagation(); e.preventDefault(); $('#q').value = ''; go('status');
 }, true);
+
+/* ---------- 12/20 P1 수집 장애 감지 ----------
+   수집기 정상 실행 시각(서버 COLLECTOR_AT)과 마지막 메일 도착을 따로 본다. 실행이 30분 넘게 없으면 5분마다 메일 목록을 다시 받아 재점검,
+   60분이 넘으면 관리자에게 확인함 '수집 장애'. 서버가 남긴 끊긴 구간(30분 초과)은 복구 뒤 그 구간에 도착한 메일이 모두 색인됐는지 대조 */
+function collectorLagNowH(){ if(!mailCollectorAt) return null; const t = new Date(String(mailCollectorAt).slice(0, 16) + ':00+09:00').getTime(); return isNaN(t) ? null : (Date.now() - t) / 3600e3; }
+const kstMs = s => new Date(String(s || '').slice(0, 16) + ':00+09:00').getTime();
+function collGapInfo(g){
+  const a = kstMs(g.from), b = kstMs(g.to), ms = (mailCache || []).filter(m => { const t = kstMs(m.date); return t > a && t <= b; });
+  const late = ms.map(m => (kstMs(m.collectedAt) - kstMs(m.date)) / 3600e3).filter(x => !isNaN(x)), wd = new Date(a + 9 * 3600e3), we = new Date(b + 9 * 3600e3), work = wd.getUTCDay() > 0 && wd.getUTCDay() < 6 && (b - a > 864e5 || (wd.getUTCHours() < 18 && (we.getUTCHours() >= 9 || we.getUTCDate() !== wd.getUTCDate())));   // 평일 근무 시간(09~18시)에 걸친 구간
+  const inCache = a >= Date.now() - 59 * 864e5;                                  // 메일 목록은 최근 60일
+  return {n:ms.length, maxLate:late.length ? Math.max(...late) : 0, sus:inCache && !ms.length && g.min >= 120 && work, checkable:inCache};
+}
+function collGapHTML(){
+  const gs = (mailCollectorGaps || []).slice(-10).reverse(); if(!gs.length) return '';
+  return `<section class="items"><div class="sec-head"><h3>수집기가 멈췄던 구간 <span class="cnt">${gs.length}</span></h3></div><table class="grid"><thead><tr><th>멈춘 때</th><th>다시 돈 때</th><th class="num">분</th><th>구간 메일 대조</th></tr></thead><tbody>
+    ${gs.map(g => { const x = collGapInfo(g); return `<tr${x.sus ? ' class="bad-row"' : ''}><td>${esc(String(g.from).slice(5, 16).replace('T', ' '))}</td><td>${esc(String(g.to).slice(5, 16).replace('T', ' '))}</td><td class="num">${g.min}</td><td class="hint">${!x.checkable ? '메일 목록(60일) 밖' : x.n ? `도착 ${x.n}통 — 복구 뒤 모두 색인됨(최대 ${x.maxLate.toFixed(1)}시간 늦게)` : x.sus ? '<b class="bad">근무 시간 2시간 넘게 도착 메일 0통 — 한비로 메일함과 대조</b>' : '도착 메일 없음'}</td></tr>`; }).join('')}</tbody></table>
+    <p class="hint">수집기가 다시 돌면 그동안 온 메일을 이어서 가져옵니다(처리 기록 기준). 메일함과 개수가 다르면 수집기 PC의 collector.log를 확인하세요.</p></section>`;
+}
+setInterval(() => {                                                        // 30분 넘게 실행 기록이 없으면 5분마다 다시 받아 확인(메일 목록만 — 자동 처리는 원래 주기)
+  if(!db || !mailCollectorAt || typeof loadMail !== 'function' || mailLoading) return;
+  const lag = collectorLagNowH(); if(lag > 0.5 && Date.now() - (mailLoadedAt || 0) > 5 * 60e3) loadMail(false).catch(() => {});
+}, 60e3);
+{ const base = checkGroups; checkGroups = function(...a){ const g = base.apply(this, a); if(!db || !isAdmin() || !Array.isArray(g)) return g;
+  const lag = collectorLagNowH(), rows = [];
+  if(mailCollectorAt && lag > 1) rows.push({key:'coll:down:' + String(mailCollectorAt).slice(0, 13), t1:`메일 수집기 ${lag >= 24 ? Math.floor(lag / 24) + '일' : Math.floor(lag) + '시간'} 넘게 실행 기록 없음`, t2:`마지막 실행 ${String(mailCollectorAt).slice(5, 16).replace('T', ' ')} — 수집기 PC가 켜져 있는지, 작업 스케줄러·collector.log 확인`, lvl:'act', acts:BTN.link('data-go="status"', '수집 상태')});
+  (mailCollectorGaps || []).filter(x => String(x.to).slice(0, 10) >= addPeriod(today(), -7, 'd')).forEach(x => { const i = collGapInfo(x); if(i.sus) rows.push({key:'coll:gap:' + x.from, t1:`수집기 ${x.min}분 멈춤 ${String(x.from).slice(5, 16).replace('T', ' ')} ~ ${String(x.to).slice(11, 16)}`, t2:'근무 시간인데 그 구간 도착 메일 0통 — 한비로 메일함과 대조', lvl:'chk', acts:BTN.link('data-go="status"', '수집 상태') + BTN.later('coll:gap:' + x.from)}); });
+  if(rows.length) g.unshift({k:'collector', s:'수집 장애', title:'메일 수집기 장애·누락 구간', why:'수집기 실행 기록(서버 기준)으로 판단합니다. 다시 돌면 저절로 빠집니다.', rows});
+  return g; }; }

@@ -190,7 +190,7 @@ function viewBl(){
       <div class="client-act"><a class="btn" href="https://unipass.customs.go.kr/csp/index.do" target="_blank" rel="noopener noreferrer">UNI-PASS 열기</a></div></header>
     ${!cfg.endpoint ? '<div class="setup"><p>Drive 자동 저장과 같은 Apps Script를 씁니다. 데이터 메뉴에 웹 앱 주소와 토큰을 넣고, Apps Script에서 <code>saveUnipassKey</code>로 UNI-PASS 인증키를 저장하세요. 자세한 순서는 관리자 안내 문서(README)의 ‘B/L 조회’를 보세요.</p></div>' : ''}
     <div class="bl-form">
-      <label>B/L 번호<input id="blNo" placeholder="예: HDMU1234567" style="min-width:16rem"></label>
+      <label>B/L 번호<input id="blNo" placeholder="예: ABCD1234567" style="min-width:16rem"></label>
       <label>구분<select id="blType"><option value="M">Master B/L</option><option value="H">House B/L</option></select></label>
       <label>연도<input id="blYear" type="number" value="${yr}" min="2000" max="${yr + 1}" style="width:6.5rem"></label>
       <button class="primary" data-bl-go${blBusy ? ' disabled' : ''}>${blBusy ? '조회 중…' : '조회'}</button>
@@ -213,9 +213,7 @@ async function queryBl(params){
   if(!cfg.endpoint || !cfg.token){toast('먼저 데이터 메뉴에서 Apps Script 웹 앱 주소와 토큰을 넣어 주세요.'); return;}
   blBusy = true; renderView();
   try{
-    const u = new URL(cfg.endpoint); u.searchParams.set('token', cfg.token);
-    Object.entries(params).forEach(([k,v]) => u.searchParams.set(k, v));
-    blResult = await (await fetch(u.href)).json();
+    blResult = await gasGet(cfg, params, {long:true});   // 12/20 보안: POST 본문
   }catch(e){ blResult = {ok:false, error:'조회하지 못했습니다 (' + e.message + '). Apps Script를 새 버전으로 배포했는지 확인하세요.'}; }
   blBusy = false; renderView();
 }

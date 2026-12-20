@@ -36,10 +36,24 @@ async function syncFetch(url, opt = {}){
   }catch(e){ throw new Error(e.name === 'AbortError' ? '서버 응답이 늦습니다' : e.message); }
   finally{ clearTimeout(t); }
 }
+/* 12/20 보안: Apps Script 조회도 POST 본문으로 보낸다(토큰이 주소·브라우저 기록·서버 접속 기록에 남지 않게).
+   Apps Script를 아직 새 버전으로 배포하지 않아 '알 수 없는 요청'이면 이번 접속 동안만 예전 GET으로 이어 감(업무 중단 방지) — 관리자에게 알림 */
+let gasLegacy = false, gasLegacyWarned = false;
+async function gasGet(cfg, params, opt = {}){
+  if(!cfg || !cfg.endpoint || !cfg.token) throw new Error('Apps Script 주소와 토큰이 없습니다');
+  const init = {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:jstr({token:cfg.token, op:'get', q:params}), cache:'no-store'};
+  const go = (url, o) => opt.long ? fetch(url, o).then(r => r.json()) : syncFetch(url, o);
+  if(!gasLegacy){
+    const j = await go(cfg.endpoint, init);
+    if(!(j && j.ok === false && j.error === '알 수 없는 요청입니다')) return j;   // 새 서버는 조회 실패를 '…(조회)'로 구분
+    gasLegacy = true;
+    if(!gasLegacyWarned && typeof isAdmin === 'function' && isAdmin() && typeof toast === 'function'){ gasLegacyWarned = true; toast('Apps Script를 새 버전으로 배포해 주세요(배포.bat) — 지금은 예전 조회 방식으로 이어 갑니다.'); }
+  }
+  const u = new URL(cfg.endpoint); u.searchParams.set('token', cfg.token); Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
+  return go(u.href, {cache:'no-store'});
+}
 async function syncGet(cfg, params){
-  const u = new URL(cfg.endpoint); u.searchParams.set('token', cfg.token);
-  Object.entries(params).forEach(([k,v]) => u.searchParams.set(k, v));
-  const j = await syncFetch(u.href);
+  const j = await gasGet(cfg, params);
   if(!j.ok) throw new Error(j.error || '응답 오류');
   return j;
 }

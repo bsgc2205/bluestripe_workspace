@@ -9,7 +9,7 @@ const SETTLE_MODE = {paid:'대납 · 영수 확인', billed:'대납 청구 · �
 const ymOf = d => String(d || '').slice(0, 7);
 const openDuty = r => (r.deadlines || []).some(d => !d.done && d.kind === '관세 납부기한');
 function settleRange(){ const t = today(); return [ymOf(addPeriod(t, -1, 'm')), ymOf(t)]; }
-/* 파일 이름: '1053. 로이체일렉트로닉 KUL26003076.pdf', '티디에프 PO2606000016&PO2606000017.pdf', '티디에프 정산내역 일괄(11.02~11.06).pdf' */
+/* 파일 이름(예시): '1053. 가나상사 ABC26000001.pdf', '다라무역 PO2600000001&PO2600000002.pdf', '다라무역 정산내역 일괄(11.02~11.06).pdf' */
 function settleName(name){
   const base = String(name || '').replace(/\.[^.]+$/, '').replace(/^\s*\d+\s*\.\s*/, ''), up = base.toUpperCase();
   const toks = [...new Set((up.match(/[A-Z0-9]{6,}/g) || []).filter(t => /\d/.test(t) && (/[A-Z]/.test(t) ? /\d{3,}/.test(t) : t.length >= 9)))];

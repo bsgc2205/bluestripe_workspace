@@ -698,8 +698,7 @@ async function scanContacts(cid){
   toast('메일을 살펴보는 중입니다…');
   let j;
   try{
-    const u = new URL(cfg.endpoint); u.searchParams.set('token', cfg.token); u.searchParams.set('scan', kw); u.searchParams.set('days', '365');
-    j = await (await fetch(u.href)).json();
+    j = await gasGet(cfg, {scan:kw, days:'365'}, {long:true});   // 12/20 보안: POST 본문
     if(!j.ok) throw new Error(j.error || '응답 오류');
   }catch(e){toast('스캔하지 못했습니다: ' + e.message + ' (Apps Script를 새 버전으로 배포했는지 확인하세요)'); return;}
   const known = new Set((c.contacts || []).map(p => p.email));
@@ -777,15 +776,26 @@ function ccPre(){
     return {c, doms:kws.filter(x => x.startsWith('@') && !FREE_MAIL.includes(x.slice(1))),
       mails:confirmedContacts(c).map(p => String(p.email || '').toLowerCase().trim()).filter(e => e.includes('@')),   // 11/16 A4: 확정 담당자만 — 공용 메일이어도 주소 전체가 같으면 인정
       names:[...kws.filter(x => !x.startsWith('@')), ...(c.aliases || []).map(a => String(a).toLowerCase().trim()).filter(a => a.length >= 2)],
-      nk, alt:nk.replace(/\s*(코리아|korea)$/i, '').trim(), al:clientAlias(c)};   // '티디에프코리아' → '티디에프'(3글자 이상)
+      nk, alt:nk.replace(/\s*(코리아|korea)$/i, '').trim(), al:clientAlias(c)};   // '가나다코리아' → '가나다'(3글자 이상)
   });
+  /* 12/20 P2 성능: 업체 검색어·주소·이름이 앞 계산과 똑같고 업체 객체도 같으면 글별 결과(ccRes)를 그대로 둠 — 다르면 비움 */
+  const sig = JSON.stringify(v.map(x => [x.c.id, x.c.name, x.doms, x.mails, x.names, x.nk, x.alt, x.al, typeof isFwd === "function" && isFwd(x.c)]));
+  if(sig !== ccRes.sig || v.length !== ccRes.objs.length || v.some((x, i) => x.c !== ccRes.objs[i])) ccRes = {sig, objs:v.map(x => x.c), m:new Map()};
   ccMemo = {k, v}; return v;
 }
+let ccRes = {sig:'', objs:[], m:new Map()};
 function clientCands(text){
+  const pre = ccPre(), key = String(text || '');
+  const hit = ccRes.m.get(key); if(hit) return hit.slice();
+  const out = clientCands0(text, pre);
+  if(ccRes.m.size > 30000) ccRes.m.clear();
+  ccRes.m.set(key, out.slice()); return out;
+}
+function clientCands0(text, pre){
   const t = String(text || '').toLowerCase(), compact = t.replace(/[\s_-]+/g, '');
   const addrs = t.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) || [];
   const tiers = [[], [], []];
-  ccPre().forEach(({c, doms, mails, names, nk, alt, al}) => {   // 12/09 속도: 업체별 검색어·주소·이름은 한 번 그리는 동안 한 번만 계산
+  pre.forEach(({c, doms, mails, names, nk, alt, al}) => {   // 12/09 속도: 업체별 검색어·주소·이름은 한 번 그리는 동안 한 번만 계산
     const m1 = Math.max(0, ...mails.filter(e => addrs.includes(e)).map(e => e.length), ...doms.filter(d => addrs.some(a => a.endsWith(d)) || t.includes(d)).map(d => d.length));
     if(m1) return tiers[0].push([c, m1]);
     const m2 = Math.max(0, ...names.filter(k => nameHit(t, compact, k)).map(k => k.length));   // 11/17 별칭(영문 상호·약칭)도 이름 검색어처럼
@@ -853,8 +863,7 @@ function bizApplyTo(c, it, pick, note){
 async function bizCall(params){
   const cfg = db.settings.mail || {};
   if(!cfg.endpoint || !cfg.token) throw new Error('먼저 데이터 메뉴에서 Apps Script 웹 앱 주소와 토큰을 넣어 주세요');
-  const u = new URL(cfg.endpoint); u.searchParams.set('token', cfg.token); Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
-  const j = await (await fetch(u.href)).json();
+  const j = await gasGet(cfg, params, {long:true});   // 12/20 보안: POST 본문
   if(!j.ok) throw new Error(/알 수 없는 요청/.test(j.error || '') ? 'Apps Script를 새 버전으로 배포해야 합니다(배포.bat)' : (j.error || '응답 오류'));
   return j;
 }

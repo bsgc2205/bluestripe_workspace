@@ -794,3 +794,30 @@ table.rate-edit input,table.rate-edit select{width:100%;min-width:5rem}
 .cal-lv.k-5,.cal-lv.k-6{background:#fbe4e4;color:#8a2525}
 .cal-lv.k-7,.cal-lv.k-8{background:#e6f4ea;color:#1f6b3a}
 @media print{.cpanel-bar,.wk-fix .btn-row,[data-wk-memo],.client-act button{display:none!important}}
+/* 12/20 W1~W4 주간 업무일지·일정 */
+.wk-x{display:none}
+.wk-line{margin:.4rem 0 .6rem;color:var(--muted);font-size:.9rem}
+.wk-tbl td{font-size:.88rem}
+.wk-tbl tr.wk-mg td{color:var(--muted)}
+.wk-tbl tr.wk-sep td{font-size:.78rem;color:var(--muted);background:var(--chip);padding:.25rem .55rem}
+.wk-tbl tr.wk-memo td{border-top:0;padding-top:0;font-size:.86rem}
+.wk-tbl tr.wk-memo textarea{width:100%;font:inherit}
+.wk-mlab{display:inline-block;font-size:.72rem;font-weight:700;border-radius:4px;padding:0 .35rem;background:var(--chip)}
+.wk-tot td{font-weight:600}
+.chip-tg{display:inline-flex;align-items:center;gap:.25rem;font-size:.85rem;margin-left:.5rem}
+.print-only{display:none}
+.staff-in{min-width:14rem;font-size:.85rem;padding:.2rem .35rem}
+.cal-d{cursor:pointer}
+.cal-d:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.cal-d.cal-sel{outline:2px solid var(--accent);outline-offset:-2px}
+.cal-lv.mine{font-weight:700}
+@media print{
+  .wk-ctl,.chips,.no-print,.no-print-empty,.wk-diag{display:none!important}
+  .wk-x{display:table-row!important}
+  .print-only{display:block!important}
+  .wk-person+.wk-person{break-before:page}
+  .wk-tbl tr{break-inside:avoid}
+  .linkish{color:inherit;text-decoration:none}
+  .nav-tabs{display:none!important}
+  .wk-tbl th:last-child,.wk-tbl tr:not(.wk-memo):not(.wk-sep) td:last-child{display:none}
+}

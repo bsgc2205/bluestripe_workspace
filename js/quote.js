@@ -41,7 +41,7 @@ const QCHG = [
 const QSEC = {freight:'운임', origin:'선적지 부대비용', dest:'도착지 부대비용', local:'부대비용', other:'기타 비용', bsgc:'BSGC 항목'};
 const QCUR = [['USD', /us\s*\$|usd|\$/i], ['EUR', /eur|€/i], ['CNY', /cny|rmb/i], ['JPY', /jpy|¥/i], ['KRW', /₩|krw|\\|원/i]];
 const QCOL_RE = /(20|40|45)\s*['’`]?\s*(GP|DC|DV|HC|HQ|RF|RH|FR|OT|FT)?(?![0-9])|L\.?C\.?L|R\s*\/\s*T|(?<![A-Z])CBM|[-+]\s*\d{2,4}\s*KG|MIN(?:IMUM)?(?![A-Z])/gi;
-const QCUR_TOKEN = /(US\s*\$|USD|\$|₩|KRW|\\|EUR|€|CNY|RMB|JPY|¥)\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.\d+)?|[0-9]+(?:\.\d+)?)|(?<![A-Za-z0-9.])([0-9]{1,3}(?:,[0-9]{3})+(?:\.\d+)?|[0-9]+\.\d{1,2}|[0-9]{2,6})(?![0-9])\s*(원|USD|KRW)?|(at\s*cost|실비|별도|포함|included|incl\.?|n\s*\/\s*a|free|-)(?![a-z])/gi;   // 코드에 붙은 숫자(HAMU4920315)·7자리 이상 번호는 금액이 아님
+const QCUR_TOKEN = /(US\s*\$|USD|\$|₩|KRW|\\|EUR|€|CNY|RMB|JPY|¥)\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.\d+)?|[0-9]+(?:\.\d+)?)|(?<![A-Za-z0-9.])([0-9]{1,3}(?:,[0-9]{3})+(?:\.\d+)?|[0-9]+\.\d{1,2}|[0-9]{2,6})(?![0-9])\s*(원|USD|KRW)?|(at\s*cost|실비|별도|포함|included|incl\.?|n\s*\/\s*a|free|-)(?![a-z])/gi;   // 코드에 붙은 숫자(ABCU1234567)·7자리 이상 번호는 금액이 아님
 const qN = s => Number(String(s || '').replace(/,/g, ''));
 function qCur(tok, fallback){ const x = QCUR.find(([, re]) => re.test(tok || '')); return x ? x[0] : fallback; }
 function qColName(t){

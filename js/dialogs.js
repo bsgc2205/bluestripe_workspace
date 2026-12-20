@@ -73,11 +73,11 @@ function openRecord(r, preset = {}){
         <label>완료일<input type="date" name="date" value="${esc(rec.date)}"></label>
       </div>
       <div class="row2">
-        <label>B/L 번호<input name="bl" value="${esc(rec.bl || '')}" placeholder="예: HDMU1234567"></label>
+        <label>B/L 번호<input name="bl" value="${esc(rec.bl || '')}" placeholder="예: ABCD1234567"></label>
         <label>신고번호<input name="refNo" value="${esc(rec.refNo)}" placeholder="수입·수출 신고번호"></label>
       </div>
       <label>추가 식별번호 <span class="hint">분할 통관·정정 신고번호, 추가 B/L, 인보이스 번호 — 쉼표로 구분. 같은 화물·같은 의뢰면 한 케이스에 모읍니다(다른 화물은 별도 케이스).</span>
-        <input name="refsExtra" value="${esc((rec.refs || []).map(x => x.no).join(', '))}" placeholder="예: 13675-26-300778M, HDMU7654321"></label>
+        <input name="refsExtra" value="${esc((rec.refs || []).map(x => x.no).join(', '))}" placeholder="예: 12345-26-123456X, ABCD7654321"></label>
       <div class="row2">
         <label>담당자<select name="assignee">${opts([['', '지정 안 함'], ...accounts.map(a => [a.id, a.name])], rec.assignee || (isNew ? (clientAssignee(rec.clientId) || (me ? me.id : '')) : ''))}</select></label>
         <label>대행 수수료 (원)<input name="fee" inputmode="numeric" value="${rec.fee ? esc(rec.fee.toLocaleString('ko-KR')) : ''}" placeholder="리포트 집계용"></label>
@@ -729,7 +729,7 @@ function openClient(c){
 
 /* ---------- 기록 변경 이력 ---------- */
 function clientAssignee(cid){ const c = db.clients.find(x => x.id === cid); return c && c.defaultAssignee && accounts.some(a => a.id === c.defaultAssignee) ? c.defaultAssignee : ''; }
-function addHist(r, text){ r.history = [...(r.history || []), {at:nowIso(), by:me ? me.id : '', text:String(text).slice(0, 300)}].slice(-40); }
+function addHist(r, text){ r.history = [...(r.history || []), {at:nowIso(), by:me ? me.id : '', text:String(text).slice(0, 300), ...(typeof histAutoDepth !== 'undefined' && histAutoDepth > 0 ? {auto:true} : {})}].slice(-40); }   // 12/20 W1: 자동 처리 중 이력은 auto
 function histSnap(r){ return {status:r.status, assignee:r.assignee || '', clientId:r.clientId, type:r.type, title:r.title, refNo:r.refNo || '', bl:r.bl || '', startDate:r.startDate || '', date:r.date || '', special:!!r.special,
   causes:(Array.isArray(r.causes) ? r.causes : []).join(','), steps:(r.checklist || []).length, docs:(r.docs || []).length, dls:(r.deadlines || []).length, fee:r.fee || 0, summary:r.summary || ''}; }
 function histDiff(a, b){

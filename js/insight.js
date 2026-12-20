@@ -262,38 +262,160 @@ document.addEventListener('click', e => {
   else { const rv = (db.reviews || {})[b.dataset.rvNodb]; if(rv){ rv.dbAt = 'skip'; commit(); toast('반영하지 않는 것으로 표시했습니다.'); } }
 });
 
-/* ---------- 12/09 주간 업무일지 (관리 › 주간 업무일지) ----------
-   주간 회의에서 모두 함께 보는 화면. 한 주(월~일) 기록으로 자동으로 채우고, 사람은 '보완할 것'만 반영하거나 '해당 없음'으로 넘긴다.
-   보완할 것은 근거가 채워지면(특이사항을 쓰면, 업체 주의사항을 적으면 등) 저절로 사라진다. 직원도 반영 가능. 메모는 주마다 선택. */
-let wkAt = '', wkWho = null;   // wkWho: null = 처음(직원은 자기, 관리자는 전체), '' = 전체, 계정 id = 그 담당자
+/* ---------- 주간 업무일지 (관리 › 주간 업무일지) — 12/20 W1~W3 개편 ----------
+   기준: 그 주(한국시간 월 00시 ~ 다음 월 00시 직전)에 '누가 무엇을 처리했는가'. 담당자로 지정돼 있다는 사실만으로는 넣지 않는다.
+   처리 = 직원이 보낸 메일(회신·필증 전달·내역서·전달), 직원 손 이력(접수·수정·정정·종결 등). 시스템 자동 처리(자동 접수·UNI-PASS 수리·자동 완료)는
+   그때 담당자의 '관리 건'으로 따로 표시하고 직접 처리로 세지 않는다. 같은 사람·같은 주·같은 사건은 한 줄. 보고 메모는 사건마다 선택(db.weekly[주].caseMemos[계정][기록]). */
+let wkAt = '', wkWho = null, wkMore = {}, wkEdit = '', wkOnlyMemo = false;   // wkWho: null = 처음(직원은 자기, 관리자는 전체), '' = 전체
 function wkMon(iso){ return weekKey(iso || today()); }
-function wkIn(d, a, b){ d = String(d || '').slice(0, 10); return !!d && d >= a && d <= b; }
+const wkDay = d => (typeof kst === 'function' && /Z$|[+-]\d\d:\d\d$/.test(String(d || '')) ? kst(d) : String(d || '')).slice(0, 10);   // 한국시간 날짜
+function wkIn(d, a, b){ d = wkDay(d); return !!d && d >= a && d <= b; }
 function leaveDays(x){ if(/반차|반일/.test(x.kind)) return 0.5; let n = 0, d = x.from; while(d && d <= (x.to || x.from) && n < 400){ const w = new Date(d + 'T00:00:00Z').getUTCDay(); if(w && w !== 6) n++; d = addPeriod(d, 1, 'd'); } return n; }
 function leavesIn(a, b){ return (db.leaves || []).filter(x => x.from <= b && (x.to || x.from) >= a).sort((x, y) => x.from.localeCompare(y.from)); }
-/* 12/09 f 담당자 붙이기: 기록에 적힌 담당자(직접 지정·업체 기본 담당) → 없으면 우리 쪽에서 회신한 직원(메일 발신자 이름·주소 = 계정) */
+/* ---------- W3 직원 식별: 검증된 업무 메일 → 등록 별칭 → 유일한 표시명 → (공용 주소면) 본문 첫머리의 유일한 직원 이름 ----------
+   설정은 계정 관리 '업무 메일·별칭'(db.settings.staffMail[계정] = 'a@x, 별칭'), 공용 주소 앞부분은 db.settings.sharedMail. 받는 사람·참조만 된 직원은 세지 않는다. */
+const SHARED_DEF = ['customs', 'bsgc', 'info', 'admin', 'office', 'noreply', 'no-reply'];
+let staffCfgMemo = {k:null, v:null};
+function staffCfg(){
+  const sm = (db && db.settings.staffMail) || {}, sh = (db && db.settings.sharedMail) || '', k = JSON.stringify([sm, sh, accounts.map(a => a.id + ':' + a.name)]);
+  if(staffCfgMemo.k === k) return staffCfgMemo.v;
+  const email = new Map(), alias = new Map(), add = (m, key, id) => { if(!key) return; m.set(key, m.has(key) && m.get(key) !== id ? '!' : id); };   // '!' = 둘 이상(동명·중복) → 판정 안 함
+  accounts.forEach(a => {
+    String(sm[a.id] || '').split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean).forEach(x => x.includes('@') ? add(email, x, a.id) : add(alias, x, a.id));
+    add(alias, String(a.id).toLowerCase(), a.id);
+  });
+  const shared = new Set([...SHARED_DEF, ...String(sh).split(/[,;\s]+/).map(x => x.trim().toLowerCase().split('@')[0]).filter(Boolean)]);
+  staffCfgMemo = {k, v:{email, alias, shared}}; mailStaffMemo.clear(); return staffCfgMemo.v;
+}
 const mailStaffMemo = new Map();
-function mailStaff(m){
-  if(!m || !isOwn(m.from)) return '';
-  const k = m.id + '|' + m.from; if(mailStaffMemo.has(k)) return mailStaffMemo.get(k);
-  const f = String(m.from || ''), em = (f.match(/[^\s<>"']+@[^\s<>"']+/) || [''])[0], nm = f.replace(/<[^>]*>/, '').replace(/["']/g, '').trim();
-  const v = typeof staffAccount === 'function' ? staffAccount({fromName:nm === em ? '' : nm, from:em}) : '';
+function splitAddr(s){ s = String(s || ''); const em = (s.match(/[^\s<>"',;]+@[^\s<>"',;]+/) || [''])[0].toLowerCase(), nm = s.replace(/<[^>]*>/g, '').replace(em, '').replace(/["']/g, '').trim(); return {em, nm}; }
+let mcById = {src:null, n:-1, map:new Map()};
+function mailById(id){ if(typeof mailCache === 'undefined' || !mailCache) return null; if(mcById.src !== mailCache || mcById.n !== mailCache.length) mcById = {src:mailCache, n:mailCache.length, map:new Map(mailCache.map(x => [x.id, x]))}; return mcById.map.get(id) || null; }
+/* 메일의 실제 발신자(전달 메일이면 원발신자가 아니라 보낸 직원) — 색인 원본(60일) → 기록에 남긴 sender → 기록의 from */
+function mailActual(m){
+  const src = m && m.id ? mailById(m.id) : null;
+  if(src) return {em:String(src.from || '').toLowerCase(), nm:String(src.fromName || '').trim(), body:String(src.snippet || ''), fwd:!!src.fwdFrom};
+  const x = splitAddr(m.sender || m.from); return {em:x.em, nm:x.nm, body:'', fwd:!!m.sender};
+}
+function staffIdent(m){
+  const a = mailActual(m); if(!a.em || !isOwn(a.em)) return {id:'', how:'외부'};
+  const cfg = staffCfg(), k = (m.id || '') + '|' + a.em + '|' + a.nm; if(mailStaffMemo.has(k)) return mailStaffMemo.get(k);
+  const local = a.em.split('@')[0], uniq = xs => { const s = [...new Set(xs)]; return s.length === 1 ? s[0] : ''; };
+  let v = null;
+  const e = cfg.email.get(a.em); if(e && e !== '!') v = {id:e, how:'업무 메일'};
+  if(!v){ const x = cfg.alias.get(local); if(x && x !== '!') v = {id:x, how:'별칭'}; }
+  if(!v && a.nm){ const id = uniq(accounts.filter(x => x.name && (a.nm === x.name || a.nm.includes(x.name))).map(x => x.id)); if(id) v = {id, how:'표시 이름'}; }
+  if(!v && a.body && (cfg.shared.has(local) || !cfg.alias.has(local))){ const head = a.body.slice(0, 300), id = uniq(accounts.filter(x => x.name && x.name.length >= 2 && head.includes(x.name)).map(x => x.id)); if(id) v = {id, how:'본문 이름'}; }
+  v = v || {id:'', how:cfg.shared.has(local) ? '공용 주소' : '미등록 주소', em:a.em, nm:a.nm};
   mailStaffMemo.set(k, v); return v;
 }
+function mailStaff(m){ return staffIdent(m).id; }
+/* 기존 판정(12/09: 이름 포함 또는 아이디 = 주소 앞부분) — 진단의 '수정 전' 비교용 */
+function staffAccountOld(m){ const nm = String(m.fromName || '').replace(/["']/g, '').trim(), local = String(m.from || '').split('@')[0].toLowerCase(); const a = accounts.find(x => (nm && x.name && (nm.includes(x.name) || x.name.includes(nm))) || x.id.toLowerCase() === local); return a ? a.id : ''; }
+staffAccount = m => staffIdent({id:m.id, sender:m.fromName ? `${m.fromName} <${m.from}>` : m.from, from:m.from}).id;   // 자동 접수 담당 지정도 같은 규칙
 function recStaff(r){
   if(r.assignee && accounts.some(a => a.id === r.assignee)) return r.assignee;
-  const own = (r.mails || []).filter(m => isOwn(m.from)).sort((x, y) => String(x.date) < String(y.date) ? 1 : -1);
+  const own = (r.mails || []).filter(m => isOwn(mailActual(m).em)).sort((x, y) => String(x.date) < String(y.date) ? 1 : -1);
   for(const m of own){ const a = mailStaff(m); if(a) return a; }
   return '';
 }
 /* 담당자를 비워 둔 진행 중 기록에 회신한 직원을 자동으로 붙임(근거: 그 직원이 보낸 메일). 사람이 고른 담당자는 바꾸지 않음 */
 function autoAssignStaff(r){
   if(r.assignee || r.status === '완료') return false;
-  const own = (r.mails || []).filter(m => isOwn(m.from)).sort((x, y) => String(x.date) < String(y.date) ? 1 : -1);
+  const own = (r.mails || []).filter(m => isOwn(mailActual(m).em)).sort((x, y) => String(x.date) < String(y.date) ? 1 : -1);
   for(const m of own){ const a = mailStaff(m); if(a){ r.assignee = a; r.assigneeBy = 'mail'; addHist(r, `담당자 자동: ${accountName(a)} (회신 메일 ${String(m.date || '').slice(0, 10)})`); r.updatedAt = nowIso(); return true; } }
   return false;
 }
-/* 이 담당자 업무인가: 담당자로 붙었거나, 그 주에 그 직원이 회신 메일을 보냈으면 */
-function wkMine(r, who, a, b){ if(!who) return true; if(recStaff(r) === who) return true; return (r.mails || []).some(m => wkIn(m.date, a, b) && mailStaff(m) === who); }
+/* ---------- W1 그 주 처리 내역 ---------- */
+const AUTO_HIST = /자동|UNI-PASS|메일 \d+통 연결|불러오기|수집|규칙|동시 수정|합침|합치|병합|AI|색인|되돌림|근거가 없어짐/;
+function histAuto(h){ return !!h.auto || !h.by || !accounts.some(a => a.id === h.by) || AUTO_HIST.test(h.text || ''); }
+function histKind(t){
+  t = String(t || '');
+  return /^기록 생성/.test(t) ? '접수' : /→\s*완료|완료 처리|업무 완료/.test(t) ? '종결' : /필증.*전달|결과\(필증\)/.test(t) ? '필증 전달'
+    : /정정|보완|causes|원인/.test(t) ? '정정·보완' : /기한 처리/.test(t) ? '기한 처리' : /단계|체크/.test(t) ? '진행' : /메일.*(붙|연결)/.test(t) ? '메일 연결' : '수정';
+}
+function wkEvents(r, a, b){
+  const ev = [], put = (who, kind, at, auto) => ev.push({who, kind, at:wkDay(at), auto:!!auto});
+  (r.mails || []).forEach(m => {
+    if(!wkIn(m.date, a, b)) return;
+    const act = mailActual(m); if(!isOwn(act.em)) return;
+    const si = staffIdent(m), cm = typeof certMail === 'function' ? certMail(Object.assign({}, m, act.fwd ? {} : {from:act.em})) : null;
+    const kind = cm && cm.byFile ? '필증 전달' : typeof expStmtMail === 'function' && EXP_STMT_RE.test(m.subject || '') ? '내역서' : act.fwd ? '메일 전달' : '회신';
+    put(si.id || '?', kind, m.date, false);
+  });
+  (r.history || []).forEach(h => { if(wkIn(h.at, a, b) && !histAuto(h)) put(h.by, histKind(h.text), h.at, false); });
+  const mgr = (r.autoDone && r.autoDone.assignee) || r.assignee || '', st = r.stage || {};
+  if(wkIn(r.startDate, a, b)){ if(r.createdBy === 'auto') put(mgr, '자동 접수', r.startDate, true); else if(accounts.some(x => x.id === r.createdBy) && !ev.some(x => x.who === r.createdBy && x.kind === '접수')) put(r.createdBy, '접수', r.startDate, false); }
+  if(r.status === '완료' && r.autoDone && wkIn(r.date || r.autoDone.at, a, b)) put(mgr, '자동 완료', r.date || r.autoDone.at, true);
+  [['accept', '수리'], ['customs', isExp(r) ? '선적' : '수리']].forEach(([k, t]) => { if(wkIn(st[k], a, b) && /UNI-PASS/.test(st[k + 'By'] || '')) put(mgr, t, st[k], true); });
+  return ev;
+}
+function wkState(r){
+  if(r.status === '완료') return '완료' + (r.autoDone ? ' (자동)' : '');
+  if(r.status === '보류') return '보류';
+  const x = isExp(r) && typeof exportState === 'function' ? exportState(r) : isImp(r) && typeof importState === 'function' ? importState(r) : null;
+  const rs = !x && typeof replyState === 'function' ? replyState(r) : null;
+  return (x && x.t) || (rs ? (rs.k === 'need' ? '회신 필요' : '회신 완료 · 추가 질의 대기') : '') || r.status;
+}
+const md = d => d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : '';
+function wkRows(a, who){
+  const b = addPeriod(a, 6, 'd'), per = {}, unk = [];
+  db.records.forEach(r => {
+    const ev = wkEvents(r, a, b); if(!ev.length) return;
+    const by = {}; ev.forEach(e => { if(e.who === '?'){ unk.push({r, e}); return; } if(!e.who) return; (by[e.who] = by[e.who] || []).push(e); });
+    Object.entries(by).forEach(([w, es]) => {
+      if(who && w !== who) return;
+      const direct = es.filter(e => !e.auto), use = (direct.length ? direct : es).slice().sort((x, y) => x.at < y.at ? -1 : x.at > y.at ? 1 : 0), ds = use.map(e => e.at).filter(Boolean).sort();
+      const kinds = [...new Set(use.map(e => e.kind))], cnt = {}; use.forEach(e => { cnt[e.kind] = (cnt[e.kind] || 0) + 1; });
+      (per[w] = per[w] || []).push({r, managed:!direct.length, from:ds[0] || '', to:ds[ds.length - 1] || '', kinds:kinds.map(k => cnt[k] > 1 && /회신|전달/.test(k) ? `${k} ${cnt[k]}` : k)});
+    });
+  });
+  Object.values(per).forEach(xs => xs.sort((x, y) => (x.managed - y.managed) || (x.from < y.from ? -1 : x.from > y.from ? 1 : 0)));
+  return {a, b, per, unk};
+}
+/* 12/20 P2 운영 지표 — 주간 집계(전체)에 붙임. 기록·이력만으로 코드가 셈(AI 호출 없음).
+   접수: 그 주 접수일 · 자동 = createdBy 'auto'   종결: 그 주 완료일 · 자동 = autoDone
+   수동 처리: 그 주 직원 이력(자동 처리 이력·기록 생성 제외)   오종결: 자동 완료를 되돌린 건(근거 없어짐·단계 취소·사람이 완료 → 다른 상태로)
+   재개: 자동 종결 뒤 추가 질의·취하 메일로 다시 진행   누락: 지금 '누락 대조'에 남은 건(주와 무관한 현재 값) */
+const OPS_OOPS = /^자동 완료 취소|^자동 완료 되돌림/, OPS_REOPEN = /^다시 진행: 자동 종결|^완료 뒤 신고 취하/;
+function wkOps(a){
+  const b = addPeriod(a, 6, 'd'), inW = x => wkIn(x, a, b), O = {recv:0, recvAuto:0, done:0, doneAuto:0, manual:0, manualRec:0, oops:0, reopen:0, oopsList:[]};
+  db.records.forEach(r => {
+    if(inW(r.startDate)){ O.recv++; if(r.createdBy === 'auto') O.recvAuto++; }
+    if(r.status === '완료' && inW(r.date)){ O.done++; if(r.autoDone) O.doneAuto++; }
+    const hs = r.history || []; let man = 0, oops = false, re = false;
+    hs.forEach((h, i) => {
+      if(!inW(h.at)) return;
+      const t = String(h.text || '');
+      if(!histAuto(h) && !/^기록 생성/.test(t)) man++;
+      if(OPS_OOPS.test(t)) oops = true;
+      else if(/^상태 완료 →/.test(t) && (r.autoDoneUndo || hs.slice(0, i).some(x => /^자동 완료:/.test(x.text || '')))) oops = true;
+      if(OPS_REOPEN.test(t)) re = true;
+    });
+    O.manual += man; if(man) O.manualRec++;
+    if(oops){ O.oops++; O.oopsList.push(r); } if(re) O.reopen++;
+  });
+  return O;
+}
+function wkOpsNow(){ const rows = typeof reconRows === 'function' ? reconRows() : []; const un = rows.filter(x => /^등록되지 않은 신고/.test(x.t1 || '')).length; return {miss:rows.length, unreg:un, noev:rows.length - un}; }
+const pctOf = (x, n) => n ? `${x}/${n} (${Math.round(x * 100 / n)}%)` : '—';
+function wkOpsHTML(a){
+  const T = wkOps(a), L = wkOps(addPeriod(a, -7, 'd')), N = wkOpsNow(), row = (k, t, l, h) => `<tr><td>${k}${h ? ` <span class="hint">${h}</span>` : ''}</td><td class="num">${t}</td><td class="num">${l}</td></tr>`;
+  return `<table class="grid"><thead><tr><th>지표</th><th class="num">이번 주</th><th class="num">지난주</th></tr></thead><tbody>
+    ${row('자동 접수율', pctOf(T.recvAuto, T.recv), pctOf(L.recvAuto, L.recv), '자동 접수 / 전체 접수')}
+    ${row('자동 종결률', pctOf(T.doneAuto, T.done), pctOf(L.doneAuto, L.done), '자동 완료 / 전체 완료')}
+    ${row('수동 확인·처리', `${T.manual}회 · ${T.manualRec}건`, `${L.manual}회 · ${L.manualRec}건`, '직원이 직접 남긴 이력(자동 처리 제외)')}
+    ${row('오종결', T.oops, L.oops, '자동 완료를 되돌린 건')}
+    ${row('자동 종결 뒤 재개', T.reopen, L.reopen, '추가 질의·취하 메일로 다시 진행')}
+    ${row('누락 의심 (현재)', N.miss, '', `등록되지 않은 신고 ${N.unreg} · 근거 없이 완료 ${N.noev} — 확인함 › 누락 대조`)}
+  </tbody></table>${T.oopsList.length ? `<p class="hint">이번 주 오종결: ${T.oopsList.slice(0, 8).map(r => `<button class="linkish" data-edit-rec="${esc(r.id)}">${esc(r.caseNo || r.title)}</button>`).join(', ')}</p>` : ''}`;
+}
+function wkOpsText(a){ const T = wkOps(a), N = wkOpsNow(); return ['', '■ 운영 지표', `- 자동 접수율 ${pctOf(T.recvAuto, T.recv)} · 자동 종결률 ${pctOf(T.doneAuto, T.done)}`, `- 수동 확인·처리 ${T.manual}회(${T.manualRec}건) · 오종결 ${T.oops} · 자동 종결 뒤 재개 ${T.reopen} · 누락 의심(현재) ${N.miss}`]; }
+let wkMemoCache = {k:'', v:null};
+function wkCalc(a, who){ const k = (typeof tickKey === 'function' ? tickKey() : Date.now()) + '|' + a + '|' + who + '|' + accounts.length; if(wkMemoCache.k !== k) wkMemoCache = {k, v:wkRows(a, who)}; return wkMemoCache.v; }
+function caseMemo(wk, acc, rid){ return ((((db.weekly || {})[wk] || {}).caseMemos || {})[acc] || {})[rid] || null; }
+/* 이 담당자 업무인가(보완할 것 목록용): 담당자로 붙었거나, 그 기간에 처리한 기록 */
+function wkMine(r, who, a, b){ if(!who) return true; if(recStaff(r) === who) return true; return wkEvents(r, a, b).some(e => e.who === who); }
 function wkFixList(a, b, who){
   const done = db.wkFix || {}, out = [], since = addPeriod(b, -27, 'd'), recent = r => wkIn(r.date, since, b) || wkIn(r.startDate, since, b) || wkIn(String(r.updatedAt || '').slice(0, 10), since, b);
   const skip = k => !!done[k], mine = r => wkMine(r, who, since, b);
@@ -313,110 +435,226 @@ function wkFixList(a, b, who){
     if(miss.length) out.push({key:'info:' + cid, why:`이번 주 처리한 업체 — ${miss.join('·')} 비어 있음`, c, act:`<button class="mini strong" data-go="client" data-id="${esc(cid)}">업체 화면</button>`}); });
   return out;
 }
-function wkData(a, who){
-  const b = addPeriod(a, 6, 'd'), R = db.records.filter(r => wkMine(r, who, a, b)), nm = id => accountName(id || '') || '미지정';
-  const own = r => !who || recStaff(r) === who, intake = R.filter(r => wkIn(r.startDate, a, b) && own(r)), done = R.filter(r => r.status === '완료' && wkIn(r.date, a, b) && own(r));
-  const autoN = done.filter(r => r.autoDone).length, open = R.filter(r => r.status !== '완료' && r.status !== '보류' && (!who || recStaff(r) === who));
-  const replied = R.filter(r => (r.mails || []).some(m => wkIn(m.date, a, b) && isOwn(m.from) && (!who || mailStaff(m) === who)));   // 이번 주 회신한 업무
-  const sp = R.filter(r => r.special && (wkIn(r.date, a, b) || wkIn(r.startDate, a, b)));
-  const amend = R.filter(r => (wkIn(r.date, a, b) || wkIn(r.startDate, a, b)) && typeof causesOf === 'function' && causesOf(r).length && !r.special);
-  const rs = open.map(r => ({r, s:typeof replyState === 'function' ? replyState(r) : null})).filter(x => x.s);
-  const inq = who ? [] : (db.inquiries || []).filter(q => wkIn(q.date, a, b) || wkIn(q.answerAt, a, b));
-  const items = who ? [] : db.items.filter(i => wkIn(i.createdAt, a, b) || wkIn((i.chg || {}).at, a, b));
-  const newC = who ? [] : db.clients.filter(c => wkIn(c.createdAt, a, b));
-  const poa = who ? [] : db.clients.flatMap(c => (c.poa || []).filter(x => x.to && x.to <= addPeriod(b, 30, 'd')).map(x => ({c, x})));
-  const who2 = {}; if(!who){ const all = db.records; accounts.forEach(x => { who2[x.id] = {in:0, done:0, rep:0, open:0}; });
-    all.forEach(r => { const st = recStaff(r), w = who2[st] || (who2[st || '-'] = who2[st || '-'] || {in:0, done:0, rep:0, open:0});
-      if(wkIn(r.startDate, a, b)) w.in++; if(r.status === '완료' && wkIn(r.date, a, b)) w.done++; if(r.status !== '완료' && r.status !== '보류') w.open++;
-      const reps = new Set((r.mails || []).filter(m => wkIn(m.date, a, b) && isOwn(m.from)).map(mailStaff).filter(Boolean)); reps.forEach(x => { (who2[x] = who2[x] || {in:0, done:0, rep:0, open:0}).rep++; }); }); }
-  const leaves = leavesIn(a, b).filter(x => !who || x.who === who);
-  return {a, b, who, intake, done, autoN, open, replied, sp, amend, rs, inq, items, newC, poa, who2, leaves, fix:wkFixList(a, b, who)};
+function wkWhoNow(){ if(wkWho === null) wkWho = me && accounts.some(a => a.id === me.id) && !isAdmin() ? me.id : ''; return wkWho; }   // 직원은 본인, 관리자는 전체로 시작(누구나 다른 사람도 볼 수 있음)
+const WK_PAGE = 20;
+function wkCanEdit(who){ return !!me && (me.id === who || isAdmin()); }
+function wkRowsFor(R, who, wk){ const xs = R.per[who] || []; return wkOnlyMemo ? xs.filter(x => caseMemo(wk, who, x.r.id)) : xs; }
+function wkTable(wk, who, xs, forText){
+  const lim = wkMore[who] === 'all' ? 1e9 : (wkMore[who] || WK_PAGE), can = wkCanEdit(who), dir = xs.filter(x => !x.managed).length;
+  const tr = (x, i) => {
+    const r = x.r, m = caseMemo(wk, who, r.id), hide = i >= lim ? ' wk-x' : '', ed = wkEdit === r.id + '|' + who;
+    const dt = x.from === x.to ? md(x.from) : `${md(x.from)}~${x.to.slice(5, 7) === x.from.slice(5, 7) ? +x.to.slice(8, 10) : md(x.to)}`;
+    return `${i === dir && dir < xs.length ? `<tr class="wk-sep${hide}"><td colspan="7">관리 건 — 시스템이 자동 처리(자동 접수·UNI-PASS 수리·자동 완료), 직접 처리 수에 넣지 않음</td></tr>` : ''}
+      <tr class="${x.managed ? 'wk-mg' : ''}${hide}"><td>${esc(dt)}</td><td>${esc(clientName(r.clientId))}</td><td><span class="linkish" data-edit-rec="${esc(r.id)}">${esc(r.caseNo || '-')}</span></td><td>${esc(r.type || '')}</td>
+        <td>${x.managed ? '<span class="hint">(자동)</span> ' : ''}${esc(x.kinds.join(' · '))}</td><td>${esc(wkState(r))}</td>
+        <td>${m ? '' : can && !ed ? `<button class="mini wk-ctl" data-wk-cm="${esc(r.id)}|${esc(who)}">보고 추가</button>` : ''}</td></tr>
+      ${ed ? `<tr class="wk-memo wk-ctl"><td></td><td colspan="6"><textarea id="wkCm" rows="3" placeholder="회의에 보고할 내용 (예: 성분표 재요청, 12/21 확인 예정)">${esc(m ? m.text : '')}</textarea><div class="btn-row"><button class="mini strong" data-wk-cm-save="${esc(r.id)}|${esc(who)}|${esc(m ? m.upd || m.at : '')}">저장</button><button class="mini" data-wk-cm-cancel>취소</button></div></td></tr>`
+        : m ? `<tr class="wk-memo${hide}"><td></td><td colspan="6"><span class="wk-mlab">보고</span> <span class="pre">${esc(m.text)}</span> <span class="hint">${esc(accountName(m.by) || '')} ${esc(String(m.upd || m.at || '').slice(5, 16).replace('T', ' '))}</span>${can ? ` <span class="btn-row wk-ctl"><button class="mini" data-wk-cm="${esc(r.id)}|${esc(who)}">수정</button><button class="mini ghosty" data-wk-cm-del="${esc(r.id)}|${esc(who)}">삭제</button></span>` : ''}</td></tr>` : ''}`;
+  };
+  if(!xs.length) return `<p class="empty">${wkOnlyMemo ? '보고를 쓴 건이 없습니다.' : '해당 주 처리 내역 없음'}</p>`;
+  const rest = xs.length - Math.min(lim, xs.length);
+  return `<table class="grid wk-tbl"><thead><tr><th>처리일</th><th>업체</th><th>사건번호</th><th>업무</th><th>이번 주 처리</th><th>현재 상태</th><th>추가 보고</th></tr></thead><tbody>${xs.map(tr).join('')}</tbody></table>
+    ${rest > 0 ? `<p class="wk-ctl"><button class="mini" data-wk-more="${esc(who)}">${WK_PAGE}건 더 보기 (남은 ${rest}건)</button> <button class="mini" data-wk-more="${esc(who)}|all">모두 보기</button></p>` : ''}`;
 }
-function wkRecLi(r, extra){ return `<li><button class="linkish" data-edit-rec="${esc(r.id)}">${esc(r.caseNo || '')} ${esc(clientName(r.clientId))} · ${esc(r.title)}</button>${!wkWho && recStaff(r) ? ` <span class="tag">${esc(accountName(recStaff(r)))}</span>` : ''}${extra ? ` <span class="hint">${extra}</span>` : ''}</li>`; }
-function wkWhoNow(){ if(wkWho === null) wkWho = me && !isAdmin() && accounts.some(a => a.id === me.id) ? me.id : ''; return wkWho; }
+function wkPersonHead(R, who, wk){ const xs = R.per[who] || [], d = xs.filter(x => !x.managed).length, mg = xs.length - d, mm = xs.filter(x => caseMemo(wk, who, x.r.id)).length; return `직접 처리 ${d}건${mg ? ` · 관리 건 ${mg}건` : ''}${mm ? ` · 보고 ${mm}건` : ''}`; }
 function viewWeekly(){
-  const who = wkWhoNow(), a = wkMon(wkAt || today()), W = wkData(a, who), wk = (db.weekly || {})[a] || {}, b = W.b, memos = wk.memos || {};
-  const memoOf = k => k ? memos[k] || {} : {memo:wk.memo, at:wk.at, by:wk.by};
-  const sec = (t, n, body) => `<section class="items wk-sec"><div class="sec-head"><h3>${t} <span class="cnt">${n}</span></h3></div>${body}</section>`;
-  const ul = (xs, f, max = 12) => xs.length ? `<ul class="plain">${xs.slice(0, max).map(f).join('')}</ul>${xs.length > max ? `<p class="hint">외 ${xs.length - max}건</p>` : ''}` : '<p class="empty">없음</p>';
-  const lv = W.leaves.map(x => `<li><b>${esc(accountName(x.who) || x.who)}</b> ${esc(x.kind)} ${esc(x.from.slice(5))}${x.to && x.to !== x.from ? '~' + esc(x.to.slice(5)) : ''}${x.note ? ` <span class="hint">${esc(x.note)}</span>` : ''}</li>`);
-  const chips = [['', '전체'], ...accounts.map(x => [x.id, x.name])].map(([id, n]) => `<button class="chip${id === who ? ' on' : ''}" data-wk-who="${esc(id)}">${esc(n)}${id && memos[id] && memos[id].memo ? ' ✓' : ''}</button>`).join('');
-  const m = memoOf(who), ro = !!who && !isAdmin() && !(me && me.id === who);   // 직원은 자기 업무일지만 씀
-  const staffTbl = !who ? sec('담당자별', accounts.length, `<table class="grid"><thead><tr><th>담당</th><th class="num">접수</th><th class="num">회신한 업무</th><th class="num">완료</th><th class="num">진행 중</th><th>업무일지</th></tr></thead><tbody>${Object.entries(W.who2).filter(([k, v]) => k !== '-' || v.in + v.open).map(([k, v]) => `<tr><td>${k === '-' ? '<span class="hint">담당 미지정</span>' : `<button class="linkish" data-wk-who="${esc(k)}">${esc(accountName(k))}</button>`}</td><td class="num">${v.in}</td><td class="num">${v.rep}</td><td class="num">${v.done}</td><td class="num">${v.open}</td><td class="hint">${k !== '-' && memos[k] && memos[k].memo ? esc(String(memos[k].memo).split('\n')[0].slice(0, 60)) : ''}</td></tr>`).join('')}</tbody></table><p class="hint">담당은 기록의 담당자, 없으면 회신한 직원(메일 발신자 = 계정 이름)으로 자동으로 붙습니다.</p>`) : '';
-  const memosAll = !who && Object.keys(memos).some(k => memos[k].memo) ? sec('담당자별 업무일지', Object.keys(memos).filter(k => memos[k].memo).length, `<div class="wk-memos">${accounts.filter(x => (memos[x.id] || {}).memo).map(x => `<div><b>${esc(x.name)}</b> <span class="hint">${esc(String(memos[x.id].at || '').slice(5, 16).replace('T', ' '))}</span><p class="pre">${esc(memos[x.id].memo)}</p></div>`).join('')}</div>`) : '';
-  return `<header class="client-head"><div><h2>주간 업무일지${who ? ` — ${esc(accountName(who))}` : ''}</h2><p class="client-meta">${esc(a)} (월) ~ ${esc(b)} (일) — 기록에서 자동으로 만듭니다. ${who ? '이 담당자에게 붙은 업무와 이번 주 회신한 업무입니다.' : '담당자를 고르면 그 사람 업무일지를 봅니다.'}</p></div>
-      <div class="client-act"><button class="ghost" data-wk-go="${esc(addPeriod(a, -7, 'd'))}">‹ 지난주</button>${a !== wkMon(today()) ? `<button class="ghost" data-wk-go="">이번 주</button>` : ''}<button class="ghost" data-wk-go="${esc(addPeriod(a, 7, 'd'))}"${a >= wkMon(today()) ? ' disabled' : ''}>다음 주 ›</button><button class="ghost" data-wk-copy>본문 복사</button><button class="ghost" data-wk-print>인쇄·PDF</button></div></header>
-    <div class="chips" role="group" aria-label="담당자">${chips}</div>
-    <div class="wk-sum">${[['접수', W.intake.length], ['회신한 업무', W.replied.length], ['완료', W.done.length + (W.autoN ? ` (자동 ${W.autoN})` : '')], ['진행 중', W.open.length], ['특이', W.sp.length], ['정정·보완·검사', W.amend.length], ['문의 회신 필요', W.rs.filter(x => x.s.k === 'need').length], ['보완할 것', W.fix.length]].map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>
-    <section class="items wk-sec"><div class="sec-head"><h3>${who ? `${esc(accountName(who))} 업무일지` : '회의 메모'}</h3>${m.at ? `<span class="hint">${esc(String(m.at).slice(0, 16).replace('T', ' '))} ${esc(accountName(m.by || ''))}</span>` : ''}</div>
-      <textarea id="wkMemo"${ro ? ' readonly' : ''} rows="${who ? 5 : 3}" placeholder="${who ? '이번 주 한 일·특이사항·다음 주 할 일 (아래 자동 목록에 없는 것만 적어도 됩니다)' : '회의 결정·공유 사항 (선택)'}">${esc(m.memo || '')}</textarea>${ro ? '<p class="hint">다른 담당자의 업무일지는 본인이나 관리자가 씁니다.</p>' : `<p><button class="mini" data-wk-memo="${esc(a)}|${esc(who)}">${who ? '업무일지 저장' : '메모 저장'}</button></p>`}</section>
-    ${sec('보완할 것', W.fix.length, W.fix.length ? `<ul class="plain wk-fix">${W.fix.map(x => `<li>${x.r ? `<button class="linkish" data-edit-rec="${esc(x.r.id)}">${esc(x.r.caseNo || '')} ${esc(clientName(x.r.clientId))} · ${esc(x.r.title)}</button>` : `<button class="linkish" data-go="client" data-id="${esc(x.c.id)}">${esc(x.c.name)}</button>`} <span class="hint">${esc(x.why)}</span> <span class="btn-row">${x.act}<button class="mini ghosty" data-wk-skip="${esc(x.key)}">해당 없음</button></span></li>`).join('')}</ul><p class="hint">최근 4주 기록 기준. 반영하면 다음에 저절로 빠지고, ‘해당 없음’은 이력이 남습니다.</p>` : '<p class="empty">보완할 것이 없습니다.</p>')}
-    ${staffTbl}${memosAll}
-    ${sec('휴가·연차', W.leaves.length, (W.leaves.length ? `<ul class="plain">${lv.join('')}</ul>` : '<p class="empty">없음</p>') + '<p class="hint"><button class="linkish" data-go="calendar">일정·휴가 달력</button></p>')}
-    ${sec('이번 주 회신한 업무', W.replied.length, ul(W.replied, r => wkRecLi(r, (r.mails || []).filter(m => wkIn(m.date, a, b) && isOwn(m.from) && (!who || mailStaff(m) === who)).length + '통')))}
-    ${sec('특이 처리', W.sp.length, ul(W.sp, r => wkRecLi(r, esc(String(r.specialNote || '').split('\n')[0].slice(0, 80)))))}
-    ${sec('정정·보완·검사', W.amend.length, ul(W.amend, r => wkRecLi(r, esc(causesOf(r).slice(0, 3).join(', ')))))}
-    ${sec('문의', W.rs.length + W.inq.length, ul(W.rs.sort((x, y) => (x.s.k === 'need' ? 0 : 1) - (y.s.k === 'need' ? 0 : 1)), x => wkRecLi(x.r, x.s.k === 'need' ? (x.s.follow ? '추가 질의 — 회신 필요' : '회신 필요') : '회신 완료 ' + esc(String(x.s.at).slice(5, 10)))) + (W.inq.length ? `<h4 class="sub">세관 질의</h4>${ul(W.inq, q => `<li>${esc(q.date || '')} ${esc(q.office || '')} ${esc(String(q.question || q.title || '').slice(0, 60))} <span class="hint">${q.answer ? '회신 받음' : '미회신'}</span></li>`)}` : ''))}
-    ${sec('접수', W.intake.length, ul(W.intake, r => wkRecLi(r, esc(r.type))))}
-    ${sec('완료', W.done.length, ul(W.done, r => wkRecLi(r, r.autoDone ? '자동 완료' : '')))}
-    ${who ? '' : sec('품목·업체 변경', W.items.length + W.newC.length + W.poa.length, ul([...W.newC.map(c => `<li>새 업체 <button class="linkish" data-go="client" data-id="${esc(c.id)}">${esc(c.name)}</button></li>`), ...W.items.map(i => `<li>${(i.chg && wkIn(i.chg.at, a, b)) ? '품목 변경' : '새 품목'} ${esc(clientName(i.clientId))} · ${esc(i.name)} <span class="hint">${esc((i.chg || {}).what ? i.chg.what.join('·') : '')}</span></li>`), ...W.poa.map(({c, x}) => `<li>위임장 ${x.to < today() ? '만료' : '만료 임박'} <button class="linkish" data-go="client" data-id="${esc(c.id)}">${esc(c.name)}</button> ${esc(x.kind)} ~${esc(x.to)}</li>`)], x => x))}`;
+  const who = wkWhoNow(), a = wkMon(wkAt || today()), b = addPeriod(a, 6, 'd'), wk = (db.weekly || {})[a] || {}, R = wkCalc(a, who);
+  const sec = (t, n, body, cls) => `<section class="items wk-sec${cls ? ' ' + cls : ''}"><div class="sec-head"><h3>${t}${n === '' ? '' : ` <span class="cnt">${n}</span>`}</h3></div>${body}</section>`;
+  const chips = [['', '전체'], ...accounts.map(x => [x.id, x.name])].map(([id, n]) => `<button class="chip${id === who ? ' on' : ''}" data-wk-who="${esc(id)}">${esc(n)}</button>`).join('');
+  const nav = `<button class="ghost" data-wk-go="${esc(addPeriod(a, -7, 'd'))}">‹ 지난주</button>${a !== wkMon(today()) ? `<button class="ghost" data-wk-go="">이번 주</button>` : ''}<button class="ghost" data-wk-go="${esc(addPeriod(a, 7, 'd'))}"${a >= wkMon(today()) ? ' disabled' : ''}>다음 주 ›</button><button class="ghost" data-wk-copy>본문 복사</button><button class="ghost" data-wk-print>인쇄·PDF</button>`;
+  const top = `<header class="client-head"><div><h2>주간 업무일지${who ? ` — ${esc(accountName(who))}` : ''}</h2><p class="client-meta">${esc(a)} (월) ~ ${esc(b)} (일) · 그 주에 실제로 처리한 업무${who ? '' : ' — 사람별'}. 미처리·기한은 오늘 할 일·확인함에서 봅니다.</p></div><div class="client-act">${nav}</div></header>
+    <div class="chips wk-ctl" role="group" aria-label="담당자">${chips}${isAdmin() ? `<label class="chip-tg"><input type="checkbox" data-wk-only${wkOnlyMemo ? ' checked' : ''}> 보고 있는 건만</label>` : ''}</div>`;
+  if(who){
+    const xs = wkRowsFor(R, who, a), old = (wk.memos || {})[who], fix = wkFixList(a, b, who);
+    return top + `<p class="wk-line">${esc(wkPersonHead(R, who, a))}</p>${wkTable(a, who, xs)}
+      ${old && old.memo ? sec('주간 메모 (이전 방식)', '', `<p class="pre">${esc(old.memo)}</p>`) : ''}
+      ${fix.length ? sec('보완할 것', fix.length, wkFixHTML(fix), 'no-print') : ''}`;
+  }
+  const ids = accounts.map(x => x.id).filter(id => (R.per[id] || []).length || !wkOnlyMemo), all = new Set(), dset = new Set();
+  Object.values(R.per).forEach(xs => xs.forEach(x => { all.add(x.r.id); if(!x.managed) dset.add(x.r.id); }));
+  const sumRows = accounts.map(x => { const xs = R.per[x.id] || [], d = xs.filter(y => !y.managed).length; return `<tr><td><button class="linkish" data-wk-who="${esc(x.id)}">${esc(x.name)}</button></td><td class="num">${d}</td><td class="num">${xs.length - d}</td><td class="num">${xs.filter(y => caseMemo(a, x.id, y.r.id)).length}</td></tr>`; }).join('');
+  const lv = leavesIn(a, b), items = db.items.filter(i => wkIn(i.createdAt, a, b) || wkIn((i.chg || {}).at, a, b)), newC = db.clients.filter(c => wkIn(c.createdAt, a, b));
+  const unkN = R.unk.length, fix = wkFixList(a, b, '');
+  return top + `<section class="items wk-sec ${wk.memo ? '' : 'no-print-empty'}"><div class="sec-head"><h3>회의 메모</h3>${wk.at ? `<span class="hint">${esc(String(wk.at).slice(0, 16).replace('T', ' '))} ${esc(accountName(wk.by || ''))}</span>` : ''}</div>
+      <textarea id="wkMemo" class="wk-ctl" rows="3" placeholder="회의 결정·공유 사항 (선택)">${esc(wk.memo || '')}</textarea><p class="wk-ctl"><button class="mini" data-wk-memo="${esc(a)}|">메모 저장</button></p>${wk.memo ? `<p class="pre print-only">${esc(wk.memo)}</p>` : ''}</section>
+    ${sec('담당자별', accounts.length, `<table class="grid"><thead><tr><th>담당</th><th class="num">직접 처리</th><th class="num">관리 건</th><th class="num">보고</th></tr></thead><tbody>${sumRows}<tr class="wk-tot"><td>전체 (사건 기준, 겹침 없음)</td><td class="num">${dset.size}</td><td class="num">${all.size - dset.size}</td><td></td></tr></tbody></table>${unkN ? `<p class="hint wk-ctl">직원을 알아보지 못한 보낸 메일 ${unkN}통 — 계정 관리 ‘업무 메일·별칭’에 등록하면 다시 셉니다. ${isAdmin() ? '<button class="linkish" data-wk-diag>직원 식별 진단</button>' : ''}</p>` : ''}`)}
+    ${sec('운영 지표', '', wkOpsHTML(a), 'wk-ops')}
+    ${ids.map(id => { const xs = wkRowsFor(R, id, a); return `<section class="items wk-sec wk-person${xs.length ? '' : ' no-print'}"><div class="sec-head"><h3>${esc(accountName(id))} <span class="cnt">${esc(wkPersonHead(R, id, a))}</span></h3></div>${wkTable(a, id, xs)}</section>`; }).join('')}
+    ${sec('휴가·연차', lv.length, (lv.length ? `<ul class="plain">${lv.map(x => `<li><b>${esc(accountName(x.who) || x.who)}</b> ${esc(lvLabel(x.kind))} ${esc(x.from.slice(5))}${x.to && x.to !== x.from ? '~' + esc(x.to.slice(5)) : ''}</li>`).join('')}</ul>` : '<p class="empty">없음</p>'), 'wk-all')}
+    ${items.length + newC.length ? sec('품목·업체 변경', items.length + newC.length, `<ul class="plain">${[...newC.map(c => `<li>새 업체 ${esc(c.name)}</li>`), ...items.map(i => `<li>${(i.chg && wkIn(i.chg.at, a, b)) ? '품목 변경' : '새 품목'} ${esc(clientName(i.clientId))} · ${esc(i.name)}</li>`)].join('')}</ul>`) : ''}
+    ${fix.length ? sec('보완할 것', fix.length, wkFixHTML(fix), 'no-print') : ''}
+    ${isAdmin() ? `<details class="wk-diag no-print"${wkDiagOpen ? ' open' : ''}><summary>직원 식별 진단 (이 주, 관리자)</summary>${wkDiagOpen ? wkDiagHTML(a) : ''}</details>` : ''}`;
+}
+let wkDiagOpen = false;
+function wkFixHTML(fix){ return `<ul class="plain wk-fix">${fix.map(x => `<li>${x.r ? `<button class="linkish" data-edit-rec="${esc(x.r.id)}">${esc(x.r.caseNo || '')} ${esc(clientName(x.r.clientId))} · ${esc(x.r.title)}</button>` : `<button class="linkish" data-go="client" data-id="${esc(x.c.id)}">${esc(x.c.name)}</button>`} <span class="hint">${esc(x.why)}</span> <span class="btn-row">${x.act}<button class="mini ghosty" data-wk-skip="${esc(x.key)}">해당 없음</button></span></li>`).join('')}</ul><p class="hint">최근 4주 기록 기준. 반영하면 다음에 저절로 빠지고, ‘해당 없음’은 이력이 남습니다.</p>`; }
+/* W3 진단: 그 주 색인 메일(최근 60일) 중 우리 쪽이 보낸 메일 → 직원 식별(새 규칙·기존 규칙) → 기록 연결 → 사건 수 */
+function wkDiagData(a){
+  const b = addPeriod(a, 6, 'd'), ms = (typeof mailCache !== 'undefined' && mailCache ? mailCache : []).filter(m => wkIn(m.date, a, b) && isOwn(m.from));
+  const per = {}, unk = {}, P = id => per[id] = per[id] || {neu:0, old:0, linked:0, how:{}};
+  ms.forEach(m => {
+    const n = staffIdent({id:m.id}), o = staffAccountOld(m), linked = typeof mailRecord === 'function' && !!mailRecord(m);
+    if(n.id){ const x = P(n.id); x.neu++; x.how[n.how] = (x.how[n.how] || 0) + 1; if(linked) x.linked++; }
+    else { const k = `${m.from}${m.fromName ? ' (' + m.fromName + ')' : ''}`; unk[k] = unk[k] || {n:0, how:n.how, linked:0}; unk[k].n++; if(linked) unk[k].linked++; }
+    if(o) P(o).old++;
+  });
+  const R = wkRows(a, ''), cases = {}; Object.entries(R.per).forEach(([id, xs]) => { cases[id] = xs.filter(x => !x.managed).length; });
+  return {a, b, total:ms.length, ok:ms.length - Object.values(unk).reduce((s, x) => s + x.n, 0), per, unk, cases, covered:!!ms.length || a >= addPeriod(today(), -56, 'd')};
+}
+function wkDiagHTML(a){
+  const D = wkDiagData(a);
+  if(!D.covered) return '<p class="empty">이 주는 메일 색인(최근 60일) 밖이라 확인할 수 없습니다 — 미검증.</p>';
+  return `<p class="hint">${esc(D.a)} ~ ${esc(D.b)} · 우리 쪽이 보낸 메일(customs@가 받거나 참조된 것) ${D.total}통 중 직원 식별 ${D.ok}통, 실패 ${D.total - D.ok}통. 메일 수와 사건 수는 따로 셉니다.</p>
+    <table class="grid"><thead><tr><th>직원</th><th class="num">보낸 메일(새 규칙)</th><th class="num">기존 규칙</th><th class="num">기록에 연결</th><th>식별 근거</th><th class="num">직접 처리 사건</th></tr></thead><tbody>
+    ${accounts.map(x => { const p = D.per[x.id] || {neu:0, old:0, linked:0, how:{}}; return `<tr><td>${esc(x.name)} <span class="hint">${esc(x.id)}</span></td><td class="num">${p.neu}</td><td class="num">${p.old}</td><td class="num">${p.linked}</td><td class="hint">${esc(Object.entries(p.how).map(([k, v]) => `${k} ${v}`).join(', '))}</td><td class="num">${D.cases[x.id] || 0}</td></tr>`; }).join('')}</tbody></table>
+    ${Object.keys(D.unk).length ? `<h4 class="sub">알아보지 못한 보낸 주소</h4><table class="grid"><thead><tr><th>주소(표시 이름)</th><th class="num">메일</th><th class="num">기록 연결</th><th>까닭</th></tr></thead><tbody>${Object.entries(D.unk).sort((x, y) => y[1].n - x[1].n).slice(0, 15).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.n}</td><td class="num">${v.linked}</td><td class="hint">${esc(v.how)}</td></tr>`).join('')}</tbody></table>
+      <p class="hint">공용 주소(customs@ 등)로 보낸 메일은 표시 이름이나 본문 첫머리의 직원 이름이 하나일 때만 그 직원으로 셉니다. 직원 개인 주소는 계정 관리 ‘업무 메일·별칭’에 넣으면 됩니다.</p>` : ''}`;
 }
 function wkText(a, who){
-  const W = wkData(a, who), wk = (db.weekly || {})[a] || {}, memos = wk.memos || {};
-  const L = [`[주간 업무일지${who ? ' — ' + accountName(who) : ''}] ${W.a} ~ ${W.b}`, `접수 ${W.intake.length} · 회신한 업무 ${W.replied.length} · 완료 ${W.done.length}(자동 ${W.autoN}) · 진행 중 ${W.open.length} · 특이 ${W.sp.length} · 정정·보완·검사 ${W.amend.length}`];
-  const add = (t, xs, f) => { if(xs.length){ L.push('', `■ ${t} ${xs.length}`); xs.slice(0, 20).forEach(x => L.push('- ' + f(x))); } };
-  const mm = who ? (memos[who] || {}).memo : wk.memo; if(mm) L.push('', who ? '■ 업무일지' : '■ 회의 메모', mm);
-  if(!who) accounts.filter(x => (memos[x.id] || {}).memo).forEach(x => L.push('', `■ ${x.name} 업무일지`, memos[x.id].memo));
-  add('특이 처리', W.sp, r => `${clientName(r.clientId)} ${r.title} — ${String(r.specialNote || '').split('\n')[0].slice(0, 80)}`);
-  add('정정·보완·검사', W.amend, r => `${clientName(r.clientId)} ${r.title} (${causesOf(r).join(', ')})`);
-  add('문의 회신 필요', W.rs.filter(x => x.s.k === 'need'), x => `${clientName(x.r.clientId)} ${x.r.title}`);
-  add('보완할 것', W.fix, x => `${x.r ? clientName(x.r.clientId) + ' ' + x.r.title : x.c.name} — ${x.why}`);
-  add('휴가·연차', W.leaves, x => `${accountName(x.who) || x.who} ${x.kind} ${x.from}${x.to && x.to !== x.from ? '~' + x.to : ''}`);
+  const R = wkRows(a, who), wk = (db.weekly || {})[a] || {}, b = addPeriod(a, 6, 'd'), L = [`[주간 업무일지${who ? ' — ' + accountName(who) : ''}] ${a} ~ ${b}`];
+  const one = id => { const xs = wkRowsFor(R, id, a); L.push('', `■ ${accountName(id)} — ${wkPersonHead(R, id, a)}`); if(!xs.length){ L.push('해당 주 처리 내역 없음'); return; }
+    xs.forEach(x => { const m = caseMemo(a, id, x.r.id); L.push(`- ${x.from === x.to ? md(x.from) : md(x.from) + '~' + md(x.to)} ${clientName(x.r.clientId)} ${x.r.caseNo || ''} ${x.r.type || ''} | ${x.managed ? '(자동) ' : ''}${x.kinds.join('·')} | ${wkState(x.r)}`); if(m) L.push(`    보고: ${m.text.replace(/\n/g, '\n          ')}`); }); };
+  if(who) one(who);
+  else { if(wk.memo) L.push('', '■ 회의 메모', wk.memo); L.push(...wkOpsText(a)); accounts.forEach(x => { if((R.per[x.id] || []).length) one(x.id); }); }
   return L.join('\n');
 }
 
-/* ---------- 12/09 일정·휴가 달력 (관리 › 일정·휴가) — 담당자별 연차·반차·월차·휴가·외근·교육, 올해 사용 일수 ---------- */
+/* ---------- 일정·휴가 달력 (관리 › 일정·휴가) — 12/20 W4: 날짜를 눌러 본인 일정 등록 ----------
+   한 탭에서 일정과 휴가를 함께 보고 '휴가만' 필터로 휴가를 본다(같은 db.leaves[]). 날짜 칸을 누르면 로그인한 사람·그 날짜로 등록 창,
+   기존 일정 표시를 누르면 그 건만 연다. 직원은 본인 것만 등록·수정·삭제, 관리자는 모두. 공용 달력에는 이름·유형만(메모는 창 안에서만). */
 const LEAVE_KINDS = ['연차', '반차(오전)', '반차(오후)', '월차', '휴가', '병가', '경조', '외근', '교육', '기타'];
-let calAt = '';
+const LEAVE_RE = /연차|반차|월차|휴가|병가|경조/;
+const lvLabel = k => k === '반차(오전)' ? '오전 반차' : k === '반차(오후)' ? '오후 반차' : k;
+const lvHalf = k => k === '반차(오전)' ? 'am' : k === '반차(오후)' ? 'pm' : '';
+let calAt = '', calSel = '', calOnlyLeave = false;
 function viewCalendar(){
   const ym = (calAt || today()).slice(0, 7), first = ym + '-01', start = wkMon(first), lastDay = addPeriod(addPeriod(first, 1, 'm'), -1, 'd'), end = addPeriod(wkMon(lastDay), 6, 'd');
-  const L = leavesIn(start, end), days = []; for(let d = start; d <= end; d = addPeriod(d, 1, 'd')) days.push(d);
+  const L = leavesIn(start, end).filter(x => !calOnlyLeave || LEAVE_RE.test(x.kind)), days = []; for(let d = start; d <= end; d = addPeriod(d, 1, 'd')) days.push(d);
   const cell = d => { const w = new Date(d + 'T00:00:00Z').getUTCDay(), xs = L.filter(x => x.from <= d && (x.to || x.from) >= d && (!(w === 0 || w === 6) || x.from === d));
-    return `<div class="cal-d${d.slice(0, 7) !== ym ? ' out' : ''}${d === today() ? ' cal-today' : ''}${w === 0 || w === 6 ? ' we' : ''}"><span class="cal-n">${+d.slice(8)}</span>${xs.map(x => `<button class="cal-lv k-${LEAVE_KINDS.indexOf(x.kind)}" data-lv-edit="${esc(x.id)}" title="${esc((accountName(x.who) || x.who) + ' ' + x.kind + (x.note ? ' — ' + x.note : ''))}">${esc(accountName(x.who) || x.who)} ${esc(x.kind.replace(/\(.*\)/, m => m === '(오전)' ? 'AM' : 'PM'))}</button>`).join('')}</div>`; };
+    return `<div class="cal-d${d.slice(0, 7) !== ym ? ' out' : ''}${d === today() ? ' cal-today' : ''}${d === calSel ? ' cal-sel' : ''}${w === 0 || w === 6 ? ' we' : ''}" data-cal-day="${esc(d)}" role="button" tabindex="0" aria-label="${esc(d)} 일정 추가"><span class="cal-n">${+d.slice(8)}</span>${xs.map(x => `<button class="cal-lv k-${LEAVE_KINDS.indexOf(x.kind)}${me && x.who === me.id ? ' mine' : ''}" data-lv-edit="${esc(x.id)}" title="${esc((accountName(x.who) || x.who) + ' · ' + lvLabel(x.kind))}">${esc(accountName(x.who) || x.who)} · ${esc(lvLabel(x.kind))}</button>`).join('')}</div>`; };
   const yr = ym.slice(0, 4), use = {}; (db.leaves || []).filter(x => x.from.startsWith(yr) && /연차|반차|월차|휴가/.test(x.kind)).forEach(x => { const k = accountName(x.who) || x.who; use[k] = (use[k] || 0) + leaveDays(x); });
-  return `<header class="client-head"><div><h2>일정·휴가</h2><p class="client-meta">${esc(ym.replace('-', '년 '))}월 — 담당자별 연차·반차·월차·휴가·외근 (주간 업무일지에도 그 주 것이 보입니다)</p></div>
-      <div class="client-act"><button class="ghost" data-cal-go="${esc(addPeriod(first, -1, 'm'))}">‹ 이전 달</button>${ym !== today().slice(0, 7) ? '<button class="ghost" data-cal-go="">이번 달</button>' : ''}<button class="ghost" data-cal-go="${esc(addPeriod(first, 1, 'm'))}">다음 달 ›</button><button class="primary" data-lv-edit="">일정 추가</button></div></header>
+  return `<header class="client-head"><div><h2>일정·휴가</h2><p class="client-meta">${esc(ym.replace('-', '년 '))}월 — 날짜를 누르면 내 일정(연차·반차·외근 등)을 넣습니다. 이름을 누르면 그 일정만 엽니다.</p></div>
+      <div class="client-act"><button class="ghost" data-cal-go="${esc(addPeriod(first, -1, 'm'))}">‹ 이전 달</button>${ym !== today().slice(0, 7) ? '<button class="ghost" data-cal-go="">이번 달</button>' : ''}<button class="ghost" data-cal-go="${esc(addPeriod(first, 1, 'm'))}">다음 달 ›</button></div></header>
+    <div class="chips" role="group" aria-label="보기"><button class="chip${calOnlyLeave ? '' : ' on'}" data-cal-f="">일정 전체</button><button class="chip${calOnlyLeave ? ' on' : ''}" data-cal-f="leave">휴가만</button></div>
     <div class="cal"><div class="cal-h">${['월', '화', '수', '목', '금', '토', '일'].map(x => `<span>${x}</span>`).join('')}</div><div class="cal-g">${days.map(cell).join('')}</div></div>
-    <section class="items"><div class="sec-head"><h3>${yr}년 사용 일수 <span class="cnt">연차·반차·월차·휴가</span></h3></div>${Object.keys(use).length ? `<table class="grid"><thead><tr><th>담당</th><th class="num">사용(일)</th></tr></thead><tbody>${Object.entries(use).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 없습니다.</p>'}<p class="hint">주말은 빼고 셉니다. 공휴일은 따로 빼지 않으니 공휴일이 낀 기간은 나눠서 넣어 주세요.</p></section>`;
+    <section class="items"><div class="sec-head"><h3>${yr}년 사용 일수 <span class="cnt">연차·반차·월차·휴가</span></h3></div>${Object.keys(use).length ? `<table class="grid"><thead><tr><th>담당</th><th class="num">사용(일)</th></tr></thead><tbody>${Object.entries(use).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 없습니다.</p>'}<p class="hint">주말은 빼고 셉니다. 반차는 0.5일. 공휴일은 따로 빼지 않으니 공휴일이 낀 기간은 나눠서 넣어 주세요.</p></section>`;
 }
-function openLeave(x){
-  const isNew = !x, v = x || {id:uid(), who:me ? me.id : '', kind:'연차', from:today(), to:'', note:''};
+/* 같은 사람 일정 겹침: 오전·오후 반차 조합만 허용 */
+function leaveClash(v){
+  const to = v.to || v.from;
+  return (db.leaves || []).find(x => x.id !== v.id && x.who === v.who && x.from <= to && (x.to || x.from) >= v.from && !(lvHalf(x.kind) && lvHalf(v.kind) && lvHalf(x.kind) !== lvHalf(v.kind) && x.from === v.from && !x.to && !v.to)) || null;
+}
+function openLeave(x, day){
+  const isNew = !x, mine = !x || (me && x.who === me.id), adm = isAdmin();
+  if(!isNew && !mine && !adm){ toast(`${accountName(x.who) || x.who} · ${lvLabel(x.kind)} ${x.from}${x.to && x.to !== x.from ? '~' + x.to : ''} — 다른 직원 일정은 볼 수만 있습니다.`); return; }
+  const v = x ? {...x} : {id:uid(), who:me ? me.id : '', kind:'연차', from:day || today(), to:'', note:''};
+  if(day) calSel = day;
   openDialog({
-    title:isNew ? '일정 추가' : '일정 수정',
-    body:`<div class="row2"><label>담당<select name="who">${opts(accounts.map(a => [a.id, a.name]), v.who)}</select></label><label>종류<select name="kind">${opts(LEAVE_KINDS, v.kind)}</select></label></div>
-      <div class="row2"><label>시작일<input type="date" name="from" required value="${esc(v.from)}"></label><label>끝나는 날 <span class="hint">(하루면 비움)</span><input type="date" name="to" value="${esc(v.to || '')}"></label></div>
-      <label>메모<input name="note" value="${esc(v.note || '')}" placeholder="예: 대체 담당 김○○, 오후 복귀"></label>`,
+    title:isNew ? `${v.from} 일정 추가` : '일정 수정',
+    body:`<div class="row2"><label>종류<select name="kind">${opts(LEAVE_KINDS.map(k => [k, lvLabel(k)]), v.kind)}</select></label><label>담당${adm ? `<select name="who">${opts(accounts.map(a => [a.id, a.name]), v.who)}</select>` : `<input value="${esc(accountName(v.who) || v.who)}" disabled><input type="hidden" name="who" value="${esc(v.who)}">`}</label></div>
+      <div class="row2"><label>날짜<input type="date" name="from" required value="${esc(v.from)}"></label><label>끝나는 날 <span class="hint">(여러 날일 때만 — 반차는 하루)</span><input type="date" name="to" value="${esc(v.to || '')}"></label></div>
+      <label>메모 <span class="hint">(선택 — 달력에는 이름과 종류만 보임)</span><input name="note" value="${esc(v.note || '')}" placeholder="예: 대체 담당 김○○"></label>`,
     onSave(fd){
-      const g = k => String(fd.get(k) || '').trim(), from = g('from'), to = g('to');
-      if(!from){ toast('시작일을 넣어 주세요.'); return false; }
-      if(to && to < from){ toast('끝나는 날이 시작일보다 앞입니다.'); return false; }
-      Object.assign(v, {who:g('who'), kind:g('kind'), from, to:to && to !== from ? to : '', note:g('note'), by:me ? me.id : '', at:nowIso(), updatedAt:nowIso()});
-      db.leaves = db.leaves || []; if(isNew) db.leaves.push(v); toast('일정을 저장했습니다.');
+      const g = k => String(fd.get(k) || '').trim(), from = g('from'), to0 = g('to'), kind = g('kind'), who = adm ? g('who') : (me ? me.id : v.who);
+      if(!from){ toast('날짜를 넣어 주세요.'); return false; }
+      if(to0 && to0 < from){ toast('끝나는 날이 시작일보다 앞입니다.'); return false; }
+      const to = to0 && to0 !== from ? to0 : '';
+      if(lvHalf(kind) && to){ toast('반차는 하루 단위로 넣어 주세요.'); return false; }
+      const c = leaveClash({id:v.id, who, kind, from, to});
+      if(c){ toast(`이미 ${lvLabel(c.kind)} ${c.from}${c.to ? '~' + c.to : ''} 일정이 있습니다 — 그 일정을 눌러 고쳐 주세요.`); return false; }
+      const tgt = isNew ? v : (db.leaves || []).find(z => z.id === v.id);
+      if(!tgt){ toast('다른 곳에서 지워진 일정입니다. 다시 열어 주세요.'); return false; }
+      Object.assign(tgt, {who, kind, from, to, note:g('note'), by:tgt.by || (me ? me.id : ''), at:tgt.at || nowIso(), updatedAt:nowIso(), updBy:me ? me.id : ''});
+      db.leaves = db.leaves || []; if(isNew) db.leaves.push(tgt); calSel = from; calAt = from; toast('일정을 저장했습니다.');
     },
-    onDelete:isNew ? null : () => { if(!confirm('이 일정을 지울까요?')) return false; db.leaves = db.leaves.filter(z => z !== v); }
+    onDelete:isNew ? null : () => { if(!confirm(`${accountName(v.who) || v.who} · ${lvLabel(v.kind)} ${v.from}${v.to ? '~' + v.to : ''} 일정을 지울까요?`)) return false; db.leaves = (db.leaves || []).filter(z => z.id !== v.id); }
   });
 }
 document.addEventListener('click', e => {
   if(!db || e.target.closest('dialog')) return;
-  const b = e.target.closest('[data-wk-go],[data-wk-who],[data-wk-skip],[data-wk-memo],[data-wk-copy],[data-wk-print],[data-cal-go],[data-lv-edit]'); if(!b) return;
+  const b = e.target.closest('[data-wk-go],[data-wk-who],[data-wk-skip],[data-wk-memo],[data-wk-copy],[data-wk-print],[data-wk-more],[data-wk-cm],[data-wk-cm-save],[data-wk-cm-cancel],[data-wk-cm-del],[data-wk-diag],[data-cal-go],[data-cal-f],[data-lv-edit],[data-cal-day]'); if(!b) return;
   const d = b.dataset;
-  if('wkGo' in d){ wkAt = d.wkGo; renderView(); }
-  else if('wkWho' in d){ wkWho = d.wkWho; renderView(); window.scrollTo(0, 0); }
+  if('wkGo' in d){ wkAt = d.wkGo; wkEdit = ''; renderView(); }
+  else if('wkWho' in d){ wkWho = d.wkWho; wkEdit = ''; renderView(); window.scrollTo(0, 0); }
+  else if('wkMore' in d){ const [w, all] = d.wkMore.split('|'); wkMore[w] = all ? 'all' : (wkMore[w] === 'all' ? 'all' : (wkMore[w] || WK_PAGE) + WK_PAGE); renderView(); }
+  else if('wkCm' in d){ wkEdit = d.wkCm; renderView(); setTimeout(() => { const t = $('#wkCm'); if(t) t.focus(); }, 30); }
+  else if('wkCmCancel' in d){ wkEdit = ''; renderView(); }
+  else if('wkCmSave' in d || 'wkCmDel' in d){
+    const [rid, who, base] = (d.wkCmSave || d.wkCmDel).split('|'), wk = wkMon(wkAt || today());
+    if(!wkCanEdit(who)){ toast('본인 보고만 고칠 수 있습니다.'); return; }
+    const W = (db.weekly = db.weekly || {})[wk] = db.weekly[wk] || {}, cm = W.caseMemos = W.caseMemos || {}, mm = cm[who] = cm[who] || {}, cur = mm[rid];
+    if('wkCmDel' in d){ if(!cur || !confirm('이 보고를 지울까요?')) return; delete mm[rid]; wkEdit = ''; commit(); toast('보고를 지웠습니다.'); return; }
+    const t = $('#wkCm'), v = t ? t.value.trim() : ''; if(!v){ toast('내용을 넣어 주세요(지우려면 ‘삭제’).'); return; }
+    const changed = cur && (cur.upd || cur.at) !== (base || undefined) && (cur.upd || cur.at) !== base;   // 연 뒤에 다른 PC에서 바뀜 → 덮어쓰지 않고 함께 남김
+    mm[rid] = {text:changed ? `${cur.text}\n— (다른 곳에서 고친 내용 위, 이 PC 내용 아래) —\n${v}` : v, by:cur ? cur.by : (me ? me.id : ''), at:cur ? cur.at : nowIso(), upd:nowIso(), updBy:me ? me.id : ''};
+    wkEdit = ''; commit(); toast(changed ? '다른 곳에서 고친 보고가 있어 두 내용을 함께 남겼습니다.' : '보고를 저장했습니다.');
+  }
+  else if('wkDiag' in d){ wkDiagOpen = true; renderView(); setTimeout(() => { const x = document.querySelector('.wk-diag'); if(x) x.scrollIntoView({block:'start'}); }, 40); }
   else if('wkSkip' in d){ db.wkFix = db.wkFix || {}; db.wkFix[d.wkSkip] = {how:'skip', at:nowIso(), by:me ? me.id : ''}; commit(); }
   else if('wkMemo' in d){ const [wk, who] = d.wkMemo.split('|'), t = $('#wkMemo'), v = t ? t.value.trim() : '', W = (db.weekly = db.weekly || {})[wk] = (db.weekly[wk] || {}), stamp = {at:nowIso(), by:me ? me.id : ''};
-    if(who){ W.memos = W.memos || {}; W.memos[who] = {memo:v, ...stamp}; } else Object.assign(W, {memo:v, ...stamp}); commit(); toast(who ? '업무일지를 저장했습니다.' : '메모를 저장했습니다.'); }
+    if(who){ W.memos = W.memos || {}; W.memos[who] = {memo:v, ...stamp}; } else Object.assign(W, {memo:v, ...stamp}); commit(); toast('메모를 저장했습니다.'); }
   else if('wkCopy' in d){ const txt = wkText(wkMon(wkAt || today()), wkWhoNow()); (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('주간 업무일지를 복사했습니다(메일 본문에 붙여 넣기).'), () => { prompt('복사해서 쓰세요', txt); }); }
-  else if('wkPrint' in d) window.print();
+  else if('wkPrint' in d){ wkEdit = ''; renderView(); setTimeout(() => window.print(), 40); }   // 20건 넘는 줄도 인쇄에는 모두 나옴(.wk-x)
   else if('calGo' in d){ calAt = d.calGo; renderView(); }
+  else if('calF' in d){ calOnlyLeave = d.calF === 'leave'; renderView(); }
   else if('lvEdit' in d) openLeave(d.lvEdit ? (db.leaves || []).find(x => x.id === d.lvEdit) : null);
+  else if('calDay' in d) openLeave(null, d.calDay);
 });
+document.addEventListener('change', e => { const t = e.target; if(t && t.matches && t.matches('[data-wk-only]')){ wkOnlyMemo = t.checked; renderView(); } });
+document.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('[data-cal-day]')){ e.preventDefault(); openLeave(null, e.target.dataset.calDay); } });
+/* 12/20 W1: 사람 손 이력과 자동 처리 이력 구분 — 자동 처리 함수 안에서 쓴 이력에는 auto 표시 */
+let histAutoDepth = 0;
+['evalStages', 'autoIntake', 'autoAttachMails', 'certStages'].forEach(n => { const f = window[n]; if(typeof f !== 'function') return; window[n] = function(...a){ histAutoDepth++; try{ return f.apply(this, a); } finally { histAutoDepth--; } }; });
+document.addEventListener('click', e => {   // 12/20 W3: 계정 관리 '업무 메일·별칭' — 바꾸면 직원 판정을 다시 계산(저장된 집계 없음, 화면이 바로 다시 셈)
+  const b = e.target.closest('[data-staff-save],[data-shared-save]'); if(!b || !db || !isAdmin()) return;
+  if('staffSave' in b.dataset){ const id = b.dataset.staffSave, t = document.querySelector(`[data-staff-in="${CSS.escape(id)}"]`), v = t ? t.value.trim() : '';
+    db.settings.staffMail = db.settings.staffMail || {}; if(v) db.settings.staffMail[id] = v; else delete db.settings.staffMail[id]; }
+  else { const t = document.querySelector('[data-shared-in]'); db.settings.sharedMail = t ? t.value.trim() : ''; }
+  staffCfgMemo = {k:null, v:null}; mailStaffMemo.clear(); commit(); toast('직원 판정 설정을 저장했습니다. 주간 업무일지가 새 설정으로 다시 셉니다.');
+});
+/* ---------- 12/20 보안: 공개 소스 점검 ----------
+   GitHub Pages로 공개되는 파일(index.html·css·js)에 운영 DB의 업체명·별칭·업체 담당자 이름·메일, 직원 이름·메일, 최근 B/L·신고번호가
+   들어 있지 않은지 관리자 PC에서 하루 한 번 자동 점검(이 PC에 실제로 내려온 파일 그대로). 찾으면 확인함 '공개 소스 점검'.
+   '검사 목록 내려받기'로 같은 목록을 받아 PC의 배포 전 점검(check_public.py)에 씀 — 이 목록 파일은 GitHub에 올리지 않음. */
+const PUB_SKIP = /^(관세사|포워더|화주|수입|수출|통관|업체|담당|customs|bsgc|admin|test|테스트|예시)$/i;
+function pubNeedles(){
+  const out = new Map(), add = (v, kind) => { v = String(v || '').replace(typeof CORP_MARK !== 'undefined' ? CORP_MARK : /$^/, '').replace(/\s+/g, ' ').trim(); if(v.length < 3 || /^\d+$/.test(v) || PUB_SKIP.test(v)) return; const k = v.toLowerCase(); if(!out.has(k)) out.set(k, {v, kind}); };
+  db.clients.forEach(c => { add(c.name, '업체'); (c.aliases || []).forEach(a => add(a, '업체 별칭')); (c.contacts || []).forEach(p => { add(p.name, '업체 담당자'); add(p.email, '업체 담당자 메일'); }); });
+  (db.contacts || []).forEach(p => { add(p.name, '유관 업체'); add(p.email, '유관 업체 메일'); });
+  accounts.forEach(a => add(a.name, '직원'));
+  Object.values((db.settings || {}).staffMail || {}).forEach(v => String(v).split(/[,;\s]+/).filter(x => x.includes('@')).forEach(x => add(x, '직원 메일')));
+  db.records.slice(-3000).forEach(r => { if(String(r.bl || '').length >= 8) add(r.bl, 'B/L'); if(r.refNo) add(r.refNo, '신고번호'); (r.refs || []).forEach(x => add(x.no, x.kind === 'decl' ? '신고번호' : '참조번호')); });
+  return [...out.values()];
+}
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+async function pubScan(manual){
+  const files = ['index.html', ...[...document.querySelectorAll('link[rel="stylesheet"][href], script[src]')].map(x => x.getAttribute('href') || x.getAttribute('src')).filter(u => u && !/^(https?:)?\/\//.test(u))];
+  const ns = pubNeedles(), hits = [];
+  if(!ns.length){ if(manual) toast('점검할 업체·직원 정보가 없습니다.'); return; }
+  const kindOf = new Map(ns.map(x => [x.v.toLowerCase(), x])), re = new RegExp(ns.map(x => reEsc(x.v)).sort((a, b) => b.length - a.length).join('|'), 'gi');
+  for(const f of files){
+    let t = ''; try{ const r = await fetch(f, {cache:'no-store'}); t = r.ok ? await r.text() : ''; }catch{}
+    if(!t) continue;
+    const seen = new Set(); let m; re.lastIndex = 0;
+    while((m = re.exec(t)) && hits.length < 200){ const k = m[0].toLowerCase(); if(seen.has(k)) continue; seen.add(k); const x = kindOf.get(k) || {v:m[0], kind:'?'}; const ln = t.slice(0, m.index).split('\n').length; hits.push({file:f.split('?')[0], line:ln, kind:x.kind, v:x.v}); }
+    await new Promise(r => setTimeout(r, 0));
+  }
+  db.settings.pubScan = {at:nowIso(), files:files.length, needles:ns.length, hits, ver:(document.querySelector('script[src*="?v="]') || {src:''}).src.split('?v=')[1] || ''};
+  commit(); if(manual) toast(hits.length ? `공개 파일에서 ${hits.length}건을 찾았습니다 — 아래 목록을 고쳐서 다시 배포하세요.` : `공개 파일 ${files.length}개에 업체·직원·번호 정보가 없습니다.`);
+}
+function pubScanHTML(){
+  const p = (db.settings || {}).pubScan;
+  return `<section class="items narrow"><div class="sec-head"><h3>공개 소스 점검 <span class="cnt">${p ? (p.hits.length ? `${p.hits.length}건 발견` : '이상 없음') : '아직 안 함'}</span></h3></div>
+    <p class="hint">GitHub Pages로 공개되는 index·css·js 파일에 실제 업체명·담당자·직원 이름·메일·최근 B/L·신고번호가 들어 있는지 이 PC에 내려온 파일 그대로 검사합니다(관리자 PC에서 하루 한 번 자동). ${p ? `마지막 ${esc(String(p.at).slice(0, 16).replace('T', ' '))} · 파일 ${p.files}개 · 검사어 ${p.needles}개${p.ver ? ' · 버전 ' + esc(p.ver) : ''}` : ''}</p>
+    ${p && p.hits.length ? `<table class="grid"><thead><tr><th>파일</th><th class="num">줄</th><th>종류</th><th>찾은 값</th></tr></thead><tbody>${p.hits.slice(0, 50).map(h => `<tr><td>${esc(h.file)}</td><td class="num">${h.line}</td><td>${esc(h.kind)}</td><td>${esc(h.v)}</td></tr>`).join('')}</tbody></table>` : ''}
+    <p><button class="mini" data-pub-scan>지금 점검</button> <button class="mini" data-pub-names>배포 전 점검용 목록 내려받기</button> <span class="hint">목록 파일은 PC의 Bluestripe_workspace 폴더(files 바깥)에 두고 GitHub에 올리지 마세요.</span></p></section>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pub-scan],[data-pub-names]'); if(!b || !db || !isAdmin()) return;
+  if('pubScan' in b.dataset){ toast('공개 파일을 점검하는 중입니다…'); pubScan(true).then(() => { if(route.name === 'accounts') renderView(); }); }
+  else download('public-check-names.txt', '# BSGC Workspace 배포 전 점검 목록 — 비공개. GitHub에 올리지 마세요.\n' + pubNeedles().map(x => x.v).join('\n') + '\n', 'text/plain;charset=utf-8');
+});
+setInterval(() => { if(!db || !isAdmin()) return; const p = (db.settings || {}).pubScan; if(p && String(p.at).slice(0, 10) === today()) return; pubScan(false).catch(() => {}); }, 10 * 60e3);   // 관리자 PC: 하루 한 번
+{ const base = checkGroups; checkGroups = function(...a){ const g = base.apply(this, a), p = db && (db.settings || {}).pubScan;
+  if(p && p.hits.length && isAdmin() && Array.isArray(g)) g.push({k:'publeak', s:'공개 소스', title:'공개 소스 점검 — 공개 파일에 실제 업체·직원·번호 정보', why:'GitHub Pages로 공개되는 파일에서 운영 DB와 같은 값을 찾았습니다. 해당 줄을 가상 예시로 바꿔 다시 배포하세요(계정 관리 › 공개 소스 점검).',
+    rows:p.hits.slice(0, 20).map(h => ({key:`pub:${h.file}:${h.v}`, t1:`${h.file} ${h.line}줄`, t2:`${h.kind}: ${h.v}`, lvl:'act', acts:BTN.link('data-go="accounts"', '점검 화면')}))});
+  return g; }; }

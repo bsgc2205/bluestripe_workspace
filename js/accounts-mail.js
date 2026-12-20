@@ -4,11 +4,14 @@ function viewAccounts(){
   if(!me || me.role !== 'admin') return '<h2>계정 관리</h2><p class="empty">관리자만 볼 수 있습니다.</p>';
   return `<header class="client-head"><div><h2>계정 관리</h2><p class="client-meta">계정마다 자기 아이디와 비밀번호로 같은 Workspace에 로그인합니다.</p></div>
       <div class="client-act"><button class="primary" data-acct-new>계정 추가</button></div></header>
-    <div class="narrow table-wrap"><table class="grid"><thead><tr><th>아이디</th><th>이름</th><th>권한</th><th></th></tr></thead><tbody>
-      ${accounts.map(a => `<tr><td>${esc(a.id)}${a.id === me.id ? ' <span class="hint">(나)</span>' : ''}</td><td>${esc(a.name)}</td><td>${a.role === 'admin' ? '관리자' : '일반'}</td><td><button class="mini" data-acct-edit="${esc(a.id)}">수정</button></td></tr>`).join('')}
-    </tbody></table></div>
+    <div class="narrow table-wrap"><table class="grid"><thead><tr><th>아이디</th><th>이름</th><th>권한</th><th>업무 메일·별칭 <span class="hint">주간 업무일지·담당 자동 지정의 직원 판정</span></th><th></th></tr></thead><tbody>
+      ${accounts.map(a => `<tr><td>${esc(a.id)}${a.id === me.id ? ' <span class="hint">(나)</span>' : ''}</td><td>${esc(a.name)}</td><td>${a.role === 'admin' ? '관리자' : '일반'}</td><td><input class="staff-in" data-staff-in="${esc(a.id)}" value="${esc(((db.settings.staffMail || {})[a.id]) || '')}" placeholder="예: name@회사도메인, 별칭"> <button class="mini" data-staff-save="${esc(a.id)}">저장</button></td><td><button class="mini" data-acct-edit="${esc(a.id)}">수정</button></td></tr>`).join('')}
+    </tbody></table>
+    <p class="hint">업무 메일: 그 직원이 실제로 보내는 주소(쉼표로 여러 개). 별칭: 주소 @ 앞부분. 이름은 표시 이름이 한 사람과만 맞을 때 씁니다. 공용 주소로 보낸 메일은 표시 이름·본문 첫머리 이름이 한 사람일 때만 셉니다.</p>
+    <p class="narrow">공용 주소 앞부분 <span class="hint">(직원 판정 안 함, 기본 customs·bsgc·info·admin·office)</span> <input class="staff-in" data-shared-in value="${esc(db.settings.sharedMail || '')}" placeholder="추가할 것만, 쉼표로"> <button class="mini" data-shared-save>저장</button></p></div>
     <p class="hint narrow">계정을 추가·수정·삭제하면 Drive 자동 저장으로 다른 PC에 반영됩니다(자동 저장을 쓰지 않으면 암호화 파일을 새로 받아 Drive에 저장하세요). 계정을 지워도 그 전에 받아 둔 파일은 그 계정으로 열리므로, 퇴사자 계정을 지울 때는 Drive 공유와 이전 버전도 함께 정리하세요.</p>
-    ${pcLinkSectionHTML()}`;
+    ${pcLinkSectionHTML()}
+    ${typeof pubScanHTML === 'function' ? pubScanHTML() : ''}`;
 }
 /* ---------- PC 연결: 1회용 연결 코드와 직원별 토큰 (11/11) ----------
    관리자가 계정마다 6자리 코드를 만들면(10분, 한 번만) 직원은 첫 화면에서 그 코드로 연결해 그 PC 전용 토큰을 받는다.
@@ -270,11 +273,13 @@ const refKey = s => String(s || '').toUpperCase().replace(/[-\s]/g, '');
    제목 → 첨부 → 본문 앞부분 순으로 기준 B/L을 정하고, 접두어·길이가 같은 번호만 같은 묶음으로 본다(ABCDE26100048, ABCDE26100045).
    접두어가 다르면(HBL·MBL, 선적 서류 번호 등) 기준 하나만 쓴다. PO·INV 번호와 케이스 번호는 뺀다. */
 const BL_G = /(?<![A-Z0-9]|[A-Z]-)[A-Z]{2,}[A-Z0-9]*\d{5,}[A-Z0-9]*(?![A-Z0-9])/g;   // 'HS-AB2026100355'처럼 하이픈 앞머리가 붙은 문서번호는 뺌
-const NOT_BL = /^(PO|INV|CI|PL|PI|TY|SC|OR|HS|EXP|IMP)\d|^[A-Z]{3}[UJZ]\d{7}$/;   // 뒤: 컨테이너 번호(SKLU1996079 — 영문 4자+숫자 7자, 11/13 f)
+const NOT_BL = /^(PO|INV|CI|PL|PI|TY|SC|OR|HS|EXP|IMP)\d|^[A-Z]{3}[UJZ]\d{7}$/;   // 뒤: 컨테이너 번호(ABCU1234567 — 영문 4자+숫자 7자, 11/13 f)
 const blPrefix = b => (String(b).match(/^[A-Z]+/) || [''])[0];
 /* 같은 제목에 접두어가 다른 번호가 섞이면(공급사 문서번호 + B/L) B/L다운 것을 앞으로: 이미 기록에 있는 B/L 접두어 → 영문 3자 이상+숫자 6자 이상 */
 const BL_SHAPE = /^[A-Z]{3,}\d{6,}$/;
-function knownPrefixes(){ return new Set(((typeof db !== 'undefined' && db && db.records) || []).map(r => blPrefix(String(r.bl || '').toUpperCase())).filter(p => p.length >= 3)); }
+let kpMemo = {k:'', v:null};                                               // 12/20 P2 성능: 한 번 그리는 동안 한 번만(기록이 바뀌면 다시)
+function knownPrefixes(){ const k = typeof tickKey === 'function' ? tickKey() : ''; if(k && kpMemo.k === k && kpMemo.src === db.records) return kpMemo.v; const v = knownPrefixes0(); kpMemo = {k, v, src:(typeof db !== 'undefined' && db) ? db.records : null}; return v; }
+function knownPrefixes0(){ return new Set(((typeof db !== 'undefined' && db && db.records) || []).map(r => blPrefix(String(r.bl || '').toUpperCase())).filter(p => p.length >= 3)); }
 function blList(text){
   const xs = [...new Set(String(text || '').toUpperCase().match(BL_G) || [])].filter(b => !NOT_BL.test(b));
   if(xs.length < 2) return xs;
@@ -325,7 +330,7 @@ function threadBLs(t){
 function recordByBL(b){
   const k = refKey(b);
   if(k.length < 6) return null;
-  const hits = db.records.filter(r => recKeys(r, 'bl').some(x => refKey(x) === k));
+  const hits = refIdx ? refIdxHits([k], 'bl') : db.records.filter(r => recKeys(r, 'bl').some(x => refKey(x) === k));
   if(hits.length <= 1) return hits[0] || null;
   const open = hits.filter(r => r.status !== '완료');
   return open.length === 1 ? open[0] : null;
@@ -362,7 +367,7 @@ function threadKeyV2(subject){
 }
 function threadKeyV1(subject){
   let t = String(subject || '').toLowerCase();
-  t = t.replace(/\[[^\]\d]*\]/g, ' ');                                   // [정산서], [BSGC-TROPI] 같은 숫자 없는 머리말
+  t = t.replace(/\[[^\]\d]*\]/g, ' ');                                   // [정산서], [BSGC-ABC] 같은 숫자 없는 머리말
   t = t.replace(/(^|\s|\]|:)(re|fw|fwd|답장|회신|전달|r)\s*(\[\d+\])?\s*[:：]/g, ' ');
   return t.replace(/[\s:：\-_/|,.]+/g, ' ').trim().slice(0, 120);
 }
@@ -377,6 +382,7 @@ function mailDecl(m){
 }
 /* 우리 직원이 필증을 보낸 메일 = 수리된 것. 수출 → 수리완료, 수입 → 통관완료 근거
    (첨부가 EXP_/IMP_ 필증 파일이거나, 제목·본문 앞부분에 '필증·면장'과 '송부·드립니다·첨부'가 함께 있을 때) */
+const CERT_NEG = /예정|요청|누락|취소|미발송|발송\s*전|못\s*(드|보내)|안\s*(드|보내)|보내\s*드릴|드릴\s*예정/;
 function certMail(m){
   const from = m.fwdFrom ? '' : (m.from || '');
   if(!isOwn(from)) return null;
@@ -385,6 +391,7 @@ function certMail(m){
   const head = `${m.subject || ''} ${String(m.snippet || '').slice(0, 160)}`;
   const byText = /필증|면장/.test(head) && /송부|드립니다|드려요|첨부|보내/.test(head) && !/요청|부탁|주시/.test(String(m.snippet || '').slice(0, 80));
   if(!f && !byText) return null;
+  if(CERT_NEG.test(head) && (!f || /취소/.test(head))) return null;   // 12/20 P0-01: '송부 예정·요청·누락·취소·미발송'은 송부 사실이 아님(취소 필증 파일도 제외)
   const kind = f ? (f[1].toUpperCase() === 'EXP' ? 'E' : 'I') : /수출|export/i.test(head) ? 'E' : /수입|import/i.test(head) ? 'I' : '';
   return {kind, decl:mailDecl(m), date:String(m.date || '').slice(0, 10), who:m.fromName || from, fix:/정정/.test(head), byFile:!!f, mid:m.id};   // byFile: 필증 파일 첨부(확정) / 글만(확인 필요)
 }
@@ -449,8 +456,11 @@ function autoIntake0(opts){
   const since = opts.since || [addPeriod(today(), -14, 'd'), mailWatchFrom()].sort().slice(-1)[0];
   const newBL = new Set(), off = new Set(db.intakeOff || []);
   intakeThreads(opts).slice().sort((a, b) => a.ms[0].date < b.ms[0].date ? -1 : 1).forEach(t => {   // 오래된 대화부터: 서류 전달 → 청구서 → 정산서 순으로 이어지게
+    if(t.ms.some(m => off.has(m.id))){                                                      // 12/20 ③·P0-05: 접수 취소·기록 삭제로 돌려놓은 메일은 다시 자동 접수하지 않음(사람이 고름)
+      const ms = t.ms.filter(m => !off.has(m.id)); if(!ms.length) return;                    //  같은 대화라도 그 뒤에 온 새 메일만으로 따로 판단
+      t = Object.assign({}, t, {ms, last:ms[ms.length - 1]});
+    }
     if(String(t.last.date).slice(0, 10) < since) return;
-    if(t.ms.some(m => off.has(m.id))) return;                                               // 12/20 ③: 접수 취소·기록 삭제로 돌려놓은 메일은 다시 자동 접수하지 않음(사람이 고름)
     const f = threadFlags(t), bls = threadBLs(t);
     const ci = t.ms.map(m => ({m, cm:certMail(m)})).filter(x => x.cm && x.cm.decl && x.cm.date >= since && (!f.ref || x.cm.byFile));
     /* 12/20 ②: 수출은 B/L이 신고·수리 뒤에 나오므로 접수 근거가 아님 — 수출 대화는 CI·PL 첨부(서류 전달)·의뢰 메일로 접수, B/L만 온 대화·청구서로는 새 건을 만들지 않음 */
@@ -464,7 +474,7 @@ function autoIntake0(opts){
       if(t.ms.some(x => mailRecord(x))) return;                                             // 이미 있는 건은 autoAttachMails가 붙임
       if(ci.length && refLookup({declNo:ci[0].cm.decl}).cands.length) return;   // 같은 번호 기록이 있으면(여러 건이어도) 새로 만들지 않음
       if(why !== 'cert'){                                                                   // 12/20 ①: 같은 업체·같은 인보이스(또는 같은 제목) 기록이 90일 안에 있으면 새로 만들지 않음
-        const dup = intakeDup(t, c, expLike ? [] : bls);
+        const dup = intakeDup(t, c, bls, expLike ? 'E' : threadDir(t, c));   // B/L 충돌 비교는 수출도 함(새 건을 B/L로 나누지만 않음)
         if(dup && dup.many) return;                                                         // 후보가 여럿 → 이 대화만 미연결로 남김(확인함 '중복 기록'에서 합치면 다음 불러오기 때 저절로 붙음)
         if(dup){
           if(opts.dry) return;
@@ -486,34 +496,33 @@ function autoIntake0(opts){
   });
   return opts.dry ? plan : Object.assign(made, {linked});
 }
-/* 12/20 ① 자동 접수 직전 중복 검사: 같은 업체의 진행 중 기록 또는 90일 안에 시작·완료한 기록 중
-   ㉠ 이름표 붙은 인보이스 번호가 같거나(완료 건 포함) PO 번호가 같거나(진행 중만 — PO는 분할 선적으로 여러 건일 수 있음)
-   ㉡ 정리한 제목이 같고(10자 이상, 숫자 3자리 이상 포함)
-   B/L·신고번호가 서로 다르지 않은 기록. 하나면 그 기록, 여럿이면 {many} */
+/* 12/20 ①·P0-05 자동 접수 직전 중복 검사: 같은 업체의 진행 중 기록 또는 90일 안에 시작·완료한 기록 중
+   이름표 붙은 인보이스 번호(CI·INV)가 같고, B/L·신고번호가 서로 다르지 않고, 수입·수출 방향이 반대가 아닌 기록.
+   PO 번호·제목만 같은 것은 합치지 않음(PO는 분할 선적으로 여러 건). 하나면 그 기록, 여럿이면 {many} */
 const normTitle = s => String(s || '').toUpperCase().replace(/[^0-9A-Z가-힣]/g, '');
-function intakeDup(t, c, bls){
+function intakeDup(t, c, bls, io){
   const since = addPeriod(today(), -90, 'd');
-  const lt = new Set(t.ms.flatMap(m => labelRefs([m.subject, docFiles(m).join(' ')].join(' ')).map(x => x.key)));
-  const ttl = normTitle(cleanSubj(t.ms[0].subject)), decl = t.ms.map(mailDecl).find(Boolean), bk = bls.map(refKey);
-  const out = [];
+  const lt = new Set(t.ms.flatMap(m => labelRefs([m.subject, docFiles(m).join(' ')].join(' ')).filter(x => x.kind === 'IV').map(x => x.key)));
+  if(!lt.size) return null;
+  const decl = t.ms.map(mailDecl).find(Boolean), bk = bls.map(refKey), out = [];
   db.records.forEach(r => {
     if(r.clientId !== c.id || r.status === '보류') return;
     if(r.status === '완료' && !((r.date || '') >= since || (r.startDate || '') >= since)) return;
+    const code = caseCode(r.type); if(io && (code === 'E' || code === 'I') && code !== io) return;            // 수출입 반대 건
     const rt = new Set([r.title, ...(r.mails || []).map(m => m.subject), ...(r.mails || []).flatMap(m => m.files || [])].flatMap(x => labelRefs(x).map(y => y.key)));
-    const tk = [...lt].find(k => rt.has(k) && (k.startsWith('IV#') || r.status !== '완료'));
-    const th = !tk && ttl.length >= 10 && /\d{3,}/.test(ttl) && normTitle(cleanSubj(r.title)) === ttl;
-    if(!tk && !th) return;
+    const tk = [...lt].find(k => rt.has(k)); if(!tk) return;
     if(bk.length && r.bl && !bk.includes(refKey(r.bl))) return;                             // B/L이 다르면 다른 선적
     if(decl && r.refNo && kDecl(decl) !== kDecl(r.refNo)) return;                           // 신고번호가 다르면 다른 신고
-    out.push({r, why:tk ? `${tk.startsWith('IV#') ? '인보이스' : 'PO'} ${tk.slice(3)}` : '같은 제목'});
+    out.push({r, why:`인보이스 ${tk.slice(3)}`});
   });
   return out.length === 1 ? out[0] : out.length > 1 ? {many:true} : null;
 }
 /* 12/20 ②: 수출 대화인가 — 업체·제목·본문 단서로 추정한 유형이 수출신고 */
-function expThread(t, c){
-  const subj = t.ms.map(m => m.subject || '').join(' '), txt = t.ms.map(m => (m.subject || '') + ' ' + String(m.snippet || '').slice(0, 200)).join(' ');
-  return (typeof guessType === 'function' ? guessType(txt, c.id, subj) : '') === '수출신고';
+function threadDir(t, c){
+  const subj = t.ms.map(m => m.subject || '').join(' '), txt = t.ms.map(m => (m.subject || '') + ' ' + String(m.snippet || '').slice(0, 200)).join(' '), g = typeof guessType === 'function' ? guessType(txt, c.id, subj) : '';
+  return g === '수출신고' ? 'E' : g === '수입통관' ? 'I' : '';
 }
+function expThread(t, c){ return threadDir(t, c) === 'E'; }
 function threadHasCiPl(t){ return t.ms.some(m => docFiles(m).some(f => docTypes(f).some(x => x === 'Invoice' || x === 'Packing List'))); }
 /* 제목: 청구서·서류 메일은 [통관예상경비청구서 품명] 머리말에 품명이 들어 있어 RE:/FW:만 뗀다 */
 function intakeTitle(subject, why){
@@ -606,13 +615,13 @@ function mailRecord(m){
   }
   const keys = [...new Set([cleanMailBL({...m}).bl, ...mailBLs(m), mailDecl(m)].map(refKey).filter(k => k.length >= 6 && !BOGUS_REF.test(k)))];
   if(!keys.length) return null;
-  const hits = db.records.filter(r => recKeys(r).some(x => keys.includes(refKey(x))));
+  const hits = refIdx ? refIdxHits(keys) : db.records.filter(r => recKeys(r).some(x => keys.includes(refKey(x))));
   if(hits.length <= 1) return hits[0] || null;
   const open = hits.filter(r => r.status !== '완료');
   return open.length === 1 ? open[0] : null;            // 여러 건이면 추측하지 않음
 }
 /* 11/15 M-01: 연결 근거. 확정 = 사건번호·신고번호·B/L·직접 지정, 추정 = 같은 대화·같은 번호(PO 등)·자동 접수 */
-const MAIL_HOW = {case:'사건번호', decl:'신고번호 일치', bl:'B/L 일치', manual:'직접 지정', thread:'같은 대화', tok:'같은 번호(PO 등)', intake:'자동 접수'};
+const MAIL_HOW = {case:'사건번호', decl:'신고번호 일치', bl:'B/L 일치', manual:'직접 지정', thread:'같은 대화', tok:'같은 번호(인보이스 등)', intake:'자동 접수', follow:'후속 건으로 옮김'};
 const MAIL_HOW_SURE = new Set(['case', 'decl', 'bl', 'manual']);
 function mailHowOf(r, m){
   const cm = CASE_RE.exec(m.caseNo || m.subject || '');
@@ -634,10 +643,11 @@ function attachMail(r, m, how){
   const hw = how || mailHowOf(r, m);
   const k = threadKey(m.subject);
   if(k.length >= 4) db.mailThreads[k] = r.id;
-  r.mails.push({id:m.id, date:m.date || '', from:m.fwdFrom || (m.fromName ? `${m.fromName} <${m.from}>` : m.from), subject:m.subject || '', files:realFiles(m).slice(0, 6), ...(hw ? {how:hw} : {})});   // 서명 이미지 빼고 6개까지 (11/14 데이터 줄이기)
+  r.mails.push({id:m.id, date:m.date || '', from:m.fwdFrom || (m.fromName ? `${m.fromName} <${m.from}>` : m.from), ...(m.fwdFrom ? {sender:m.fromName ? `${m.fromName} <${m.from}>` : m.from} : {}), subject:m.subject || '', files:realFiles(m).slice(0, 6), ...(hw ? {how:hw} : {})});   // 서명 이미지 빼고 6개까지 (11/14 데이터 줄이기)
   r.mails.sort((a, b) => a.date < b.date ? -1 : 1);
   if(!r.bl){ const b = mailBLs(m); if(b.length === 1) r.bl = b[0]; else if(!b.length && m.bl) r.bl = m.bl; }   // B/L이 여러 개인 메일은 기록의 B/L을 함부로 정하지 않음
   if(!r.refNo && mailDecl(m)) r.refNo = mailDecl(m);
+  refIdxAdd(r);
   r.updatedAt = nowIso();
   return true;
 }
@@ -686,8 +696,12 @@ function threadRecId(subject){
 }
 let keyMemo = {src:null, n:-1, base:new Map()}, mxHold = 0;                 // mxHold: 자동 연결·접수를 도는 동안은 색인을 다시 만들지 않음(한 번 만든 것으로)
 function holdIdx(fn){ if(!mxHold && mailCache) mailIdx(); mxHold++; try{ return fn(); } finally { mxHold--; } }   // 시작할 때 한 번 새로 만들고 붙잡음
+let ntMemo = {t:-1, o:null, n:0};                                         // 12/20 P2 성능: 대화 연결 수는 한 번 그리는 동안 한 번만 셈(연결 표가 바뀌면 다시)
 function keyBase(k){
-  const nT = Object.keys(db.mailThreads || {}).length;
+  const tn = typeof tickNo === 'function' ? tickNo() : -2;
+  if(mxHold && keyMemo.src === mailCache) return keyMemo.base.get(k) || '';   // 자동 연결·접수 중에는 예전에도 다시 만들지 않았음
+  if(ntMemo.t !== tn || ntMemo.o !== db.mailThreads || tn === -2) ntMemo = {t:tn, o:db.mailThreads, n:Object.keys(db.mailThreads || {}).length};
+  const nT = ntMemo.n;
   if(keyMemo.src !== mailCache || (keyMemo.n !== nT && !mxHold)){
     const all = new Set([...(mailCache || []).map(m => threadKey(m.subject)), ...Object.keys(db.mailThreads || {})].filter(Boolean)), vars = new Map();
     all.forEach(key => { const w = key.split(' '); for(let i = w.length - 1; i >= 1; i--){ const p = w.slice(0, i).join(' '); if(p.length >= 12 && all.has(p) && /\d/.test(w.slice(i).join(' '))){ if(!vars.has(p)) vars.set(p, new Set()); vars.get(p).add(key); } } });
@@ -698,7 +712,7 @@ function keyBase(k){
   return keyMemo.base.get(k) || '';
 }
 /* 제목·첨부에서 찾는 번호: B/L·신고번호·PO·인보이스·작업번호·운송장 (영문+숫자 4자리 이상, 숫자만이면 8자리 이상). 전화·사업자번호·날짜·파일 시각은 뺀다 */
-/* 12/20 ①: 이름표가 붙은 인보이스·PO 번호 — 'CI. 1/141026', 'C/I NO: 1-141026', 'INVOICE# A123', 'P/O 4500123'.
+/* 12/20 ①: 이름표가 붙은 인보이스·PO 번호 — 'CI. 1/123456', 'C/I NO: 1-123456', 'INVOICE# A123', 'P/O 1234567'.
    번호가 짧거나 '/'가 들어 있어 일반 번호 규칙(숫자만이면 8자리 이상)에 걸리지 않게 이름표째로 'IV#…'·'PO#…' 키를 만든다(숫자 4개 이상) */
 const LABEL_REF = /(?:^|[^A-Z0-9])(C\/?I|INV(?:OICE)?|P\/?O)(?![A-Z])(?:\s*NO)?[\s.:#-]*([A-Z0-9][A-Z0-9\/-]{2,}[A-Z0-9])/g;
 function labelRefs(text){
@@ -744,7 +758,7 @@ function mailIdx(){
     const ms = (r.mails || []).map(x => byId.get(x.id) || {subject:x.subject, from:x.from, attachments:x.files || []});
     const toks = new Set([...[r.bl, r.refNo, ...(r.refs || []).map(x => x.no)].filter(Boolean).flatMap(x => refTokens(x)), ...ms.flatMap(m => refTokens([m.subject, docFiles(m).join(' ')].join(' ')))]);
     const live = r.status !== '완료' || (r.date || '') >= recent, live90 = r.status !== '완료' || (r.date || '') >= recent90;   // 12/20 ①: 인보이스 번호는 90일 안에 끝난 기록까지
-    toks.forEach(k => { if(r.clientId) vote(tok, k, r.clientId, 'r' + r.id); if(live || (live90 && k.startsWith('IV#'))){ if(!recTok.has(k)) recTok.set(k, new Set()); recTok.get(k).add(r.id); } });
+    toks.forEach(k => { if(r.clientId) vote(tok, k, r.clientId, 'r' + r.id); if(!k.startsWith('PO#') && (live || (live90 && k.startsWith('IV#')))){   /* 12/20 P0-05: PO 번호만으로는 기록에 붙이지 않음(분할 선적) */ if(!recTok.has(k)) recTok.set(k, new Set()); recTok.get(k).add(r.id); } });
     if(!r.clientId) return;
     if(isFwdClient(db.clients.find(c => c.id === r.clientId))) return;
     ms.forEach(m => { mailPeers(m).forEach(a => vote(addr, peerKey(a), r.clientId, 'r' + r.id)); consigneeNames(m.subject).forEach(n => vote(cnee, n.toUpperCase(), r.clientId, 'r' + r.id)); });
@@ -805,7 +819,9 @@ function threadTokenRecord(t){
   const r = db.records.find(x => x.id === [...ids][0]);
   if(!r) return null;
   const c = threadClient(t);
-  return !c || !r.clientId || c.id === r.clientId ? {r, why} : null;
+  if(c && r.clientId && c.id !== r.clientId) return null;
+  if(c && why.startsWith('IV#')){ const io = threadDir(t, c), code = caseCode(r.type); if(io && (code === 'E' || code === 'I') && io !== code) return null; }   // 12/20 P0-05: 인보이스가 같아도 수출입 반대 건은 붙이지 않음
+  return {r, why};
 }
 /* 서명 이미지 B/L 오류 바로잡기 (11/13 f, 한 번): 기록의 B/L·식별번호가 'LW000000'·해시 꼴이면 지우고,
    그 번호로 잘못 붙은 메일(같은 번호·같은 대화가 아닌 것)을 떼어 다시 연결되게 한다. 뗀 기록은 확인 알림으로 알린다. */
@@ -1019,7 +1035,22 @@ function viewMail(){
     ${olds.length ? `<details class="old-mails"><summary>기준일(${esc(mailWatchFrom())}) 이전 대화 ${olds.length}건 — 경고에서 제외됨</summary><p class="hint">처음 연결할 때 쌓인 과거 메일입니다. 필요한 것만 위 기준일을 앞당겨 처리하거나, 한 번에 정리하세요.</p><button class="mini" data-mail-old-clear>이전 대화 ${olds.length}건 모두 정리(무시)</button><ul>${olds.slice(0, 50).map(t => `<li><span class="rec-date">${esc(String(t.last.date).slice(0, 10))}</span> ${esc(t.last.subject || '')} <span class="hint">${t.ms.length}통</span></li>`).join('')}${olds.length > 50 ? `<li class="hint">외 ${olds.length - 50}건</li>` : ''}</ul></details>` : ''}
     </div>`;
 }
-function autoAttachMails(){ return holdIdx(autoAttachMails0); }
+/* 12/20 P2 성능: 메일 자동 연결 동안만 기록 번호 색인(번호 → 기록)을 만들어 메일마다 전체 기록을 훑지 않음.
+   연결 중 기록에 B/L·신고번호가 새로 채워지면(attachMail) 그 기록만 색인에 더하고, 기록 수가 바뀌면 다시 만듦. 끝나면 버림(다른 작업은 예전 방식 그대로). */
+let refIdx = null;
+function refIdxBuild(){ refIdx = {n:db.records.length, all:new Map(), bl:new Map()}; db.records.forEach(refIdxAdd); }
+function refIdxAdd(r){
+  if(!refIdx) return;
+  const put = (m, x) => { const k = refKey(x); if(!k) return; if(!m.has(k)) m.set(k, new Set()); m.get(k).add(r); };
+  recKeys(r).forEach(x => put(refIdx.all, x)); recKeys(r, 'bl').forEach(x => put(refIdx.bl, x));
+}
+function refIdxHits(keys, kind){
+  if(refIdx.n !== db.records.length) refIdxBuild();
+  const m = kind === 'bl' ? refIdx.bl : refIdx.all, out = new Set();
+  keys.forEach(k => (m.get(k) || []).forEach(r => out.add(r)));
+  return db.records.filter(r => out.has(r));                               // 순서는 예전과 같게(기록 순)
+}
+function autoAttachMails(){ return holdIdx(() => { refIdxBuild(); try{ return autoAttachMails0(); } finally { refIdx = null; } }); }
 function autoAttachMails0(){
   let n = 0;
   const seen = () => new Set(db.mailSeen);
@@ -1057,7 +1088,7 @@ async function loadMail0(manual){
   mailLoading = true; mailErr = ''; if(route.name === 'mail') renderView();
   try{
     const j = await collectApi({mails:1, days:60});
-    mailCache = (j.items || []).map(cleanMailBL); mailCollectorAt = j.collectorAt || ''; mailLoadedAt = Date.now();
+    mailCache = (j.items || []).map(cleanMailBL); mailCollectorAt = j.collectorAt || ''; mailCollectorGaps = Array.isArray(j.collectorGaps) ? j.collectorGaps : []; mailLoadedAt = Date.now();
     if(typeof markRun === 'function') markRun('mail', true);
     if(typeof loadReviews === 'function') await loadReviews();            // 검토 문의·필증 의뢰 메일 전문 (11/12)
     if(typeof autoPcCheck === 'function') await autoPcCheck();

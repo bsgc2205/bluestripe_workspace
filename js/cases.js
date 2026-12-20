@@ -275,20 +275,33 @@ function expStmtYm(m){
   return (+d.slice(8, 10) <= 15 ? addPeriod(d.slice(0, 8) + '01', -1, 'm') : d).slice(0, 7);   // 제목에 달이 없으면 15일까지는 지난달 것
 }
 function expRecYm(r){ return String(stageOf(r).accept || stageOf(r).customs || r.date || r.startDate || '').slice(0, 7); }
+/* 12/20 P0-02: 수리(확정)된 날 — 수리 전·확인 필요·보류 건은 내역서 대상이 아님 */
+function expAcc(r){ const st = stageOf(r); return st.accept && st.acceptLv !== 'chk' ? st.accept : st.customs && st.customsLv !== 'chk' ? st.customs : ''; }
+const DECL_ALL = /\d{5}-?\d{2}-?\d{6,7}[A-Z]?/g;
 function expStmtScan(){
   if(typeof mailCache === 'undefined' || !mailCache || typeof threadsOf !== 'function') return 0;
   db.expStmt = db.expStmt || {}; let n = 0;
   mailCache.filter(expStmtMail).forEach(m => {
     const ym = expStmtYm(m), t = threadsOf([m])[0], c = t && typeof threadClient === 'function' ? threadClient(t) : null;
     if(!ym || !c) return;
-    const o = db.expStmt[c.id] = db.expStmt[c.id] || {}, at = String(m.date).slice(0, 10);
-    if(o[ym] && (o[ym].mid === m.id || o[ym].at <= at)) return;            // 같은 달 정정본이 와도 처음 보낸 날을 남김
-    o[ym] = {at, mid:m.id, subj:String(m.subject || '').slice(0, 80)}; n++;
+    const o = db.expStmt[c.id] = db.expStmt[c.id] || {}, at = String(m.date).slice(0, 10), x = o[ym] = o[ym] || {at, mid:m.id, subj:String(m.subject || '').slice(0, 80), sends:[]};
+    x.sends = x.sends || (x.mid ? [{at:x.at, mid:x.mid, subj:x.subj, decls:[]}] : []);
+    if(x.sends.some(z => z.mid === m.id)) return;                            // 정정본·추가 발송은 따로 보존
+    const decls = [...new Set(`${m.subject || ''} ${m.snippet || ''} ${(m.attachments || []).join(' ')}`.match(DECL_ALL) || [])].map(d => d.replace(/-/g, ''));
+    x.sends.push({at, mid:m.id, subj:String(m.subject || '').slice(0, 80), decls, fix:/정정/.test(m.subject || '')}); x.sends.sort((p, q) => p.at < q.at ? -1 : 1);
+    if(at < x.at){ x.at = at; x.mid = m.id; } n++;
     if(!c.expStmt && !c.expStmtOff){ c.expStmt = {at:today(), by:'mail'}; c.updatedAt = nowIso(); }
   });
+  /* 포함 판단: 내역서 메일에 신고번호가 적혀 있으면 그 번호만, 없으면 '보내기 전에 수리된 건'(같은 날 수리는 확인 필요). 보낸 뒤 수리된 건은 다음 발송 대상 */
   Object.entries(db.expStmt).forEach(([cid, o]) => Object.entries(o).forEach(([ym, x]) => {
-    db.records.filter(r => r.clientId === cid && isExp(r) && !stageOf(r).settle && expRecYm(r) === ym)
-      .forEach(r => { if(setStage(r, 'settle', x.at, `메일: ${+ym.slice(5)}월 수출내역서${x.manual ? ' (직접 표시)' : ''}`, 'ok', x.mid ? {mail:x.mid} : null)) n++; });
+    const sends = x.sends || (x.mid || x.manual ? [{at:x.at, mid:x.mid, subj:x.subj, decls:[], manual:x.manual}] : []), listed = new Set(sends.flatMap(z => z.decls || []));
+    db.records.filter(r => r.clientId === cid && isExp(r) && r.status !== '보류' && !stageOf(r).settle && expRecYm(r) === ym).forEach(r => {
+      const acc = expAcc(r); if(!acc) return;
+      const k = String(r.refNo || '').replace(/-/g, ''), by = z => `메일: ${+ym.slice(5)}월 수출내역서 ${z.at}${z.manual ? ' (직접 표시)' : ''}`;
+      if(listed.size){ const z = sends.find(q => (q.decls || []).includes(k)); if(k && z && setStage(r, 'settle', z.at, by(z) + ' — 신고번호 포함', 'ok', z.mid ? {mail:z.mid} : null)) n++; return; }
+      const z = sends.find(q => acc < q.at) || sends.find(q => acc === q.at);
+      if(z && setStage(r, 'settle', z.at, by(z) + (acc === z.at ? ' — 같은 날 수리, 포함 여부 확인' : ' — 발송 전 수리 건'), acc === z.at ? 'chk' : 'ok', z.mid ? {mail:z.mid} : null)) n++;
+    });
   }));
   return n;
 }
@@ -296,9 +309,9 @@ function expStmtDue(){
   const td = today(), ym0 = td.slice(0, 7), prev = addPeriod(ym0 + '-01', -1, 'm').slice(0, 7), last = addPeriod(addPeriod(ym0 + '-01', 1, 'm'), -1, 'd');
   const months = [prev, ...(td >= addPeriod(last, -1, 'd') ? [ym0] : [])], out = [];
   db.clients.filter(c => c.expStmt && !c.expStmtOff && !c.archived).forEach(c => months.forEach(ym => {
-    if(((db.expStmt || {})[c.id] || {})[ym]) return;
-    const rs = db.records.filter(r => r.clientId === c.id && isExp(r) && r.status !== '보류' && expRecYm(r) === ym);
-    if(rs.length) out.push({c, ym, n:rs.length, late:ym < ym0});
+    const x = ((db.expStmt || {})[c.id] || {})[ym], sent = !!(x && ((x.sends || []).length || x.mid || x.manual));
+    const rs = db.records.filter(r => r.clientId === c.id && isExp(r) && r.status !== '보류' && expRecYm(r) === ym && expAcc(r) && !stageOf(r).settle);   // 수리된 건 중 내역서에 아직 안 들어간 것만
+    if(rs.length) out.push({c, ym, n:rs.length, late:ym < ym0, sent});
   }));
   return out;
 }
@@ -358,12 +371,25 @@ const PAY_WAIT = /입금|수금|결제|송금|대금|payment/i;
 /* 결과(필증) 전달 근거와 날짜: 직접 표시 · 필증 송부 메일 · 체크리스트 '필증 송부' 단계 · 업체 설정(결과 전달 별도) */
 function recDelivered(r){
   const cl = db.clients.find(c => c.id === r.clientId) || {}, ck = r.checklist || [];
-  const certStep = ck.find(x => STEP_EVENTS[1][1].test(x.text) && x.done && !x.na), ev = recEvents(r).certSent;
+  const certStep = ck.find(x => STEP_EVENTS[1][1].test(x.text) && x.done && !x.na && (!x.auto || /파일/.test(x.auto))), ev = recEvents(r).certSent;   // 12/20: 사람이 체크했거나 파일 근거로 체크된 것만
   if(r.delivered) return {at:r.delivered.at || '', by:'직접 확인'};
   if(ev) return {at:ev.date, by:ev.src};
   if(certStep) return {at:certStep.doneAt || '', by:'체크리스트'};
   if(cl.delivSkip) return {at:'', by:'업체 설정(결과 전달 별도)'};
   return null;
+}
+/* 12/20 P0-01 재판단: 예전 규칙(필증 글만)으로 체크된 '필증 송부' 단계는 파일 근거가 없으면 되돌리고,
+   필증 회신으로 자동 완료한 수출 건이 근거를 잃으면 다시 진행 중으로(사람이 완료한 건·직접 확인은 그대로) */
+function delivRecheck(r){
+  let ch = false;
+  const ev = recEvents(r).certSent;
+  if(r.status !== '완료' || (r.autoDone && /필증 회신/.test(r.autoDone.reason || ''))) (r.checklist || []).forEach(x => { if(x.done && !x.na && /^필증 송부 메일/.test(x.auto || '') && STEP_EVENTS[1][1].test(x.text) && !ev){ x.done = false; delete x.auto; delete x.doneAt; ch = true; } });
+  if(r.status === '완료' && r.autoDone && /필증 회신/.test(r.autoDone.reason || '') && !recDelivered(r)){
+    r.status = '진행중'; r.autoDoneUndo = {...r.autoDone, undoAt:today()}; delete r.autoDone; r.date = '';
+    addHist(r, '자동 완료 취소 — 필증 회신 근거가 없어짐(필증 파일이 붙은 발송 메일 없음), 다시 판단'); ch = true;
+  }
+  if(ch) r.updatedAt = nowIso();
+  return ch;
 }
 function doneBlockers(r){
   const out = [], ck = r.checklist || [], open = x => !x.done && !x.na;
@@ -371,9 +397,16 @@ function doneBlockers(r){
   if(typeof recScope === 'function' && recScope(r) === 'logi' && isExp(r)){
     const lo = ck.filter(x => open(x) && typeof LOGI_RE !== 'undefined' && LOGI_RE.test(x.text));
     if(lo.length) out.push({k:'logi', t:`물류 후속 ${lo.length}개 남음`});
+    if(!stageOf(r).customs) out.push({k:'ship', t:'선적 확인 전(물류까지 수임 — UNI-PASS 선적완료로 풀림)'});   // 12/20 P0-04: 체크리스트가 비어 있어도 미선적이면 종결 안 함
   }
-  const dd = isImp(r) && recPayKind(r) !== 'monthly' && (r.deadlines || []).filter(x => x.kind === '관세 납부기한' && !x.done).sort((a, b) => String(a.due).localeCompare(String(b.due)))[0];
-  if(dd) out.push({k:'duty', t:`관세 납부 확인 전(기한 ${dd.due})`, due:dd.due});   // 11/22 b: UNI-PASS 납부 확인·정산서 영수일로 저절로 풀림
+  /* 12/20 P0-03: 납부기한 기록이 없다는 것만으로 납부 완료로 보지 않음. 수입·건별 납부·낼 세액이 있으면 UNI-PASS 납부 확인(API049, 재조회),
+     정산서 영수일·직접 처리로 닫힌 납부기한이 있어야 함. 세액 0(관세 0·부가세 납부유예 등)·월별납부 업체는 해당 없음 */
+  if(isImp(r) && recPayKind(r) !== 'monthly' && dutyNeedsPay(r)){
+    const u = r.unipass || {}, dl = (r.deadlines || []).filter(x => x.kind === '관세 납부기한'), open = dl.filter(x => !x.done).sort((a, b) => String(a.due).localeCompare(String(b.due)));
+    const paid = u.paid === true || (dl.length && !open.length);
+    if(!paid){ const cs = stageOf(r).customs, due = open.length ? open[0].due : cs ? addPeriod(cs, 15, 'd') : '';
+      out.push({k:'duty', t:open.length ? `관세 납부 확인 전(기한 ${open[0].due})` : '관세 납부 확인 전(납부 근거 없음 — UNI-PASS 납부 조회 대기)', due}); }
+  }
   const w = r.wait;
   if(w && w.who && !PAY_WAIT.test(`${w.note || ''} ${w.who}`) && !(typeof waitReply === 'function' && waitReply(r))) out.push({k:'wait', t:`대기 중(${(typeof WAIT_PARTY !== 'undefined' && WAIT_PARTY[w.who]) || w.who})${w.note ? ' — ' + w.note : ''}`});
   return out;
@@ -398,7 +431,7 @@ function autoComplete(r, why){
   r.date = (exp ? [acc, dv && dv.at] : [st.customs, st.settle]).filter(Boolean).sort().slice(-1)[0];
   const reason = exp ? [`수출신고수리 ${acc} (${(st.accept ? st.acceptBy : st.customsBy) || ''})`, `필증 회신 ${dv.at || ''} (${dv.by})`.replace(' ()', ''), st.settle ? `청구 완료 ${st.settle}` : '정산은 월 수출내역서'].join(', ')
     : [`${stageName(r, 'customs')} ${st.customs} (${st.customsBy || ''})`, st.settle ? `청구 완료 ${st.settle} (${st.settleBy || ''})` : '월 정산 업체 — 월정산 인계'].join(', ');
-  r.autoDone = {at:nowIso(), reason};
+  r.autoDone = {at:nowIso(), reason, assignee:r.assignee || ""};   // 12/20 W1: 완료 당시 담당(관리 건 귀속)
   addHist(r, '자동 완료: ' + reason);
   if(r.wait && typeof waitReply === 'function' && waitReply(r)){ addHist(r, '대기 해제 (완료 — 상대 회신 확인)'); delete r.wait; }   // 11/22 ③: 해소 근거가 있을 때만 대기 종료(수금 대기 등은 남김)
   proposeFromRecord(r);
@@ -424,11 +457,13 @@ const STEP_EVENTS = [
   ['decl', /신고/],
   ['req', /요건|검역|검사|확인서|승인/]
 ];
+function certFits(r, c){ if(!c.decl) return true; const k = x => String(x || '').replace(/\D/g, '').slice(0, 14); const rs = [r.refNo, ...(r.refs || []).map(x => x.no || x.v || x)].map(k).filter(Boolean); return !rs.length || rs.includes(k(c.decl)); }
 function recEvents(r){
   const u = r.unipass || {}, st = stageOf(r), ev = {}, put = (k, date, src) => { if(!ev[k] && date) ev[k] = {date:String(date).slice(0, 10), src}; };
   const ms = (r.mails || []).slice().sort((a, b) => a.date < b.date ? -1 : 1);
-  const cert = ms.find(m => typeof certMail === 'function' && certMail(m));
-  if(cert) put('certSent', cert.date, '필증 송부 메일');
+  /* 12/20 P0-01: 필증 전달 = 우리가 보낸 메일에 이 사건의 필증 파일이 실제로 붙은 것(신고번호가 다르면 다른 건). 글만·예정·요청 문구는 전달로 보지 않음 */
+  const cert = ms.find(m => typeof certMail === 'function' && certMail(m)), certOk = ms.find(m => { const c = typeof certMail === 'function' && certMail(m); return c && c.byFile && certFits(r, c); });
+  if(certOk) put('certSent', certOk.date, '필증 송부 메일(파일)');
   const dm = ms.find(m => !isOwn(m.from) && (m.files || []).some(f => ['Invoice', 'Packing List', 'B/L'].some(t => docTypes(f).includes(t))));
   if(dm) put('docs', dm.date, '서류 첨부 메일');
   if(st.settle) put('settle', st.settle, st.settleBy || '청구 완료');
@@ -487,7 +522,7 @@ function inqAutoClose(r){
   if((r.deadlines || []).some(x => !x.done)) return false;
   r.status = '완료'; r.date = d;
   const reason = `문의 회신 완료 ${d} 뒤 ${INQ_CLOSE_DAYS}일 동안 추가 질의 없음`;
-  r.autoDone = {at:nowIso(), reason}; addHist(r, '자동 완료: ' + reason);
+  r.autoDone = {at:nowIso(), reason, assignee:r.assignee || ""}; addHist(r, '자동 완료: ' + reason);
   if(!String(r.summary || '').trim()) r.summary = `[자동 완료] ${reason}`;
   r.updatedAt = nowIso();
   return true;
@@ -500,6 +535,8 @@ function evalStages(){
     const nw = (r.mails || []).filter(m => !isOwn(m.from) && d(m) > lo).sort((x, y) => d(x) < d(y) ? 1 : -1)[0];
     if(nw){ r.status = '진행중'; r.date = ''; delete r.autoDone; addHist(r, `다시 진행: 자동 종결 뒤 추가 질의 메일 (${String(nw.date).slice(0, 10)} ${nw.subject || ''})`); r.updatedAt = nowIso(); n++; }
   });
+  db.records.filter(r => isExp(r) || isImp(r)).forEach(r => { if(delivRecheck(r)) n++; });
+  db.records.filter(r => r.status === '완료' && (r.mails || []).length).slice().forEach(r => { n += followCheck(r); });   // 12/20 P1: 완료 뒤 정정·취소·반송·추가   // 12/20 P0-01: 필증 전달 근거 재판단
   db.records.filter(r => r.status !== '완료' && r.status !== '보류').forEach(r => {
     const m = (r.mails || []).filter(settleMail).slice(-1)[0];
     if(m && setStage(r, 'settle', m.date, `메일: ${m.subject}`, 'ok', {mail:m.id})) n++;
@@ -881,8 +918,14 @@ function homeWidgetsHTML(){
 
 /* ---------- 무변동 알림 (C4) ---------- */
 const STALE_DAYS = 3;
+const bizMemo = new Map();                                               // 12/20 P2 성능: 같은 날짜는 한 번만 셈(오늘이 바뀌면 키가 달라짐)
 function bizDaysSince(iso){
   if(!iso) return 99;
+  const mk = today() + '|' + String(iso).slice(0, 10); if(bizMemo.has(mk)) return bizMemo.get(mk);
+  if(bizMemo.size > 5000) bizMemo.clear();
+  const v = bizDaysSince0(iso); bizMemo.set(mk, v); return v;
+}
+function bizDaysSince0(iso){
   let d = new Date(String(iso).slice(0, 10) + 'T00:00:00'), n = 0;
   const end = new Date(today() + 'T00:00:00');
   while(d < end){ d.setDate(d.getDate() + 1); const w = d.getDay(); if(w !== 0 && w !== 6) n++; }
@@ -909,3 +952,72 @@ document.addEventListener('click', e => {
   let n = 0; db.records.filter(r => r.clientId === c.id && r.doneBlock).forEach(r => { if(autoComplete(r)) n++; });
   commit(); toast(`${c.name}은 결과 전달 확인을 빼고 종결합니다.${n ? ` ${n}건 자동 완료.` : ''}`);
 });
+
+/* ---------- 12/20 P1 후속 업무 감지 ----------
+   완료한 신고 건에 완료 뒤 정정·취소(취하)·반송(반품·재수출입)·추가(추가 선적·분할·잔량) 메일이 붙으면:
+   ㉠ 취소·취하 = 종결 근거(수리)가 무효일 수 있음 → 원 사건만 다시 진행 중(그 단계 재확인)
+   ㉡ 정정·반송·추가 = 독립 업무 → 원 사건과 연결된 후속 건을 새로 만들고, 그 메일(같은 대화)을 후속 건으로 옮김. 원 사건은 완료 그대로.
+   대화마다 한 번만(r.follows[].key). 사람이 고른 연결·뗀 메일은 존중(mailBlock). */
+const FOLLOW_KINDS = [['취소', /(신고|수리|면허)\s*(취하|취소)|취하\s*(신청|요청|승인)|취소\s*(신청|요청)\s*(건|드립)/], ['정정', /정정|수정\s*신고|보정\s*신고/], ['반송', /반송|반품|재수출|재수입|회송/], ['추가', /추가\s*(선적|의뢰|건|분|물량)|분할\s*선적|\b2차\b|잔량/]];
+function followKind(subj){ const s = cleanSubj(subj || ''); const k = FOLLOW_KINDS.find(([, re]) => re.test(s)); return k ? k[0] : ''; }
+function followCheck(r){
+  if(r.status !== '완료' || !['I', 'E'].includes(caseCode(r.type)) || !r.date) return 0;
+  const done = String(r.date).slice(0, 10), key = m => (typeof threadKey === 'function' ? threadKey(m.subject || '') : '') || m.id;
+  const base = followKind(r.title), seen = new Set((r.follows || []).map(x => x.key));
+  const cand = (r.mails || []).filter(m => String(m.date || '').slice(0, 10) > done).map(m => ({m, k:followKind(m.subject)})).filter(x => x.k && x.k !== base && !seen.has(key(x.m)));
+  if(!cand.length) return 0;
+  const {m, k} = cand.sort((a, b) => String(a.m.date) < String(b.m.date) ? -1 : 1)[0], tk = key(m);
+  r.follows = [...(r.follows || []), {key:tk, kind:k, mid:m.id, at:today()}];
+  if(k === '취소'){
+    r.status = '진행중'; if(r.autoDone){ r.autoDoneUndo = {...r.autoDone, undoAt:today()}; delete r.autoDone; } r.date = '';
+    r.tags = [...new Set([...(r.tags || []), '취하·취소 확인'])]; r.autoDoneOff = true;   // 사람이 확인하고 완료할 때까지 자동 완료 안 함
+    addHist(r, `완료 뒤 신고 취하·취소 메일(${String(m.date).slice(0, 10)} “${String(m.subject || '').slice(0, 60)}”) — 종결 근거(수리)를 다시 확인하도록 진행 중으로`);
+    r.updatedAt = nowIso(); return 1;
+  }
+  const moved = (r.mails || []).filter(x => key(x) === tk && String(x.date || '').slice(0, 10) > done);
+  const f = {id:uid(), clientId:r.clientId, type:r.type, title:`[${k}] ${cleanSubj(m.subject || r.title).slice(0, 80)}`, status:'진행중', startDate:String(m.date || today()).slice(0, 10), date:'',
+    refNo:k === '정정' ? (r.refNo || '') : '', bl:k === '정정' ? (r.bl || '') : '', assignee:r.assignee || '', createdBy:'auto', createdAt:nowIso(), updatedAt:nowIso(),
+    tags:['후속', k], followOf:r.id, mails:moved.map(x => ({...x, how:'follow'})), history:[], checklist:[], docs:[], deadlines:[], links:[]};
+  if(typeof applyProcAuto === 'function') try{ applyProcAuto(f); }catch(e){}
+  db.records.push(f);
+  const ids = new Set(moved.map(x => x.id));
+  r.mails = (r.mails || []).filter(x => !ids.has(x.id));
+  db.mailBlock = db.mailBlock || {}; moved.forEach(x => { db.mailBlock[x.id] = [...new Set([...(db.mailBlock[x.id] || []), r.id])]; });   // 원 사건에 다시 붙지 않게
+  if(typeof threadKey === 'function'){ db.mailThreads = db.mailThreads || {}; if(tk && tk !== m.id) db.mailThreads[tk] = f.id; }
+  r.follows[r.follows.length - 1].rid = f.id;
+  addHist(r, `완료 뒤 ${k} 메일 — 후속 건으로 따로 진행: “${f.title}” (메일 ${moved.length}통 옮김)`);
+  addHist(f, `${k} 후속 건 — 원 사건 ${r.caseNo || ''} ${r.title} (완료 ${done})`.trim());
+  ensureCaseNos(db); r.updatedAt = nowIso();
+  return 1;
+}
+/* ---------- 12/20 P1 누락 대조 ----------
+   ㉠ 등록되지 않은 신고: 최근 메일 목록에 신고번호(필증 파일·제목·수집기 표시)가 있는데 그 번호를 가진 기록이 없음
+   ㉡ 사람이 완료한 신고 건 중 근거가 빠진 것(최근 60일): 필증 전달, 정산서(수입·건별·전도금), 관세 납부(수입·건별·세액 있음).
+      자동 완료는 이 근거를 다 갖춰야 하므로 제외. 진행 중 건은 '종결 대기'·'정산서 미발송' 등 기존 묶음이 맡음(같은 건 두 번 안 나옴).
+   근거가 들어오면 저절로 빠짐. '직접 확인함'은 그 기록에 남김(r.reconOk). */
+function reconRows(){
+  const out = [], since60 = addPeriod(today(), -60, 'd');
+  const tails = new Set(); db.records.forEach(r => recKeys(r, 'decl').forEach(k => { const t = refTail(k); if(t) tails.add(t); }));
+  const suf = new Set(); tails.forEach(x => { for(let i = 0; x.length - i >= 7; i++) suf.add(x.slice(i)); });   // 12/20 P2 성능: 뒷자리 맞춤을 기록마다 훑지 않고 끝부분 모음으로
+  const has = no => { const t = refTail(no); if(!t) return true; if(tails.has(t)) return true; if(t.length < 7) return false; if(suf.has(t)) return true; for(let i = 1; t.length - i >= 7; i++) if(tails.has(t.slice(i))) return true; return false; };
+  const seen = new Map();
+  (mailCache || []).forEach(m => {
+    if((db.mailIgnored || []).includes(m.id)) return;
+    const cm = typeof certMail === 'function' ? certMail(m) : null, d = (cm && cm.byFile && cm.decl) || m.declNo || '';
+    if(!d || !DECL_LIKE.test(String(d).replace(/\s/g, '')) || has(d)) return;
+    const k = refTail(d); if(!seen.has(k)) seen.set(k, {d, m, n:0}); seen.get(k).n++;
+  });
+  seen.forEach(({d, m, n}, k) => out.push({key:'rc:decl:' + k, t1:`등록되지 않은 신고 ${d}`, t2:`메일 ${n}통 · ${String(m.date || '').slice(5, 10)} “${String(m.subject || '').slice(0, 50)}” — 신고 기록이 없음(실적·청구 누락 가능)`, lvl:'act',
+    acts:BTN.link(`data-go="mail"`, 'customs@ 메일') + BTN.later('rc:decl:' + k)}));
+  db.records.filter(r => r.status === '완료' && !r.autoDone && !r.reconOk && (r.date || '') >= since60 && ['I', 'E'].includes(caseCode(r.type))).forEach(r => {
+    const st = stageOf(r), u = r.unipass || {}, miss = [];
+    if(!recDelivered(r)) miss.push('필증 전달');
+    if(isImp(r)){
+      if(settleMode(r) !== 'monthly' && !st.settle) miss.push('정산서');
+      if(recPayKind(r) !== 'monthly' && dutyNeedsPay(r)){ const dl = (r.deadlines || []).filter(x => x.kind === '관세 납부기한'); if(!(u.paid === true || (dl.length && dl.every(x => x.done)))) miss.push('관세 납부'); }
+    }
+    if(miss.length) out.push({key:'rc:rec:' + r.id, t1:`${r.caseNo || ''} ${r.title}`.trim(), t2:`${clientName(r.clientId)} · 완료 ${r.date} — 근거 없음: ${miss.join(', ')}`, lvl:'chk',
+      acts:BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.ok(`data-recon-ok="${esc(r.id)}"`, '직접 확인함') + BTN.later('rc:rec:' + r.id)});
+  });
+  return out;
+}

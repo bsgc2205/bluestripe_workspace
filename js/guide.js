@@ -185,6 +185,15 @@ function ioPartyHint(subj){                                                  // 
   const reg = n => n && typeof findClient === 'function' && findClient(n);
   return reg(cm && cm[1]) ? 'I' : reg(sm && sm[1]) ? 'E' : '';
 }
+/* 업체 주 업무(최근 15건 수입·수출 수) — 12/20 P2 성능: 한 번 그리는 동안은 업체별로 한 번만 셈 */
+let ioMainMemo = {k:'', m:new Map()};
+function ioMain(clientId){
+  const k = typeof tickKey === 'function' ? tickKey() : String(Date.now());
+  if(ioMainMemo.k !== k) ioMainMemo = {k, m:new Map()};
+  const key = String(clientId); let n = ioMainMemo.m.get(key);
+  if(!n){ n = {I:0, E:0}; db.records.filter(r => r.clientId === clientId).sort(byDateDesc).slice(0, 15).forEach(r => { const c = caseCode(r.type); if(c === 'I' || c === 'E') n[c]++; }); ioMainMemo.m.set(key, n); }
+  return {...n};
+}
 function classifyIO(subj, body, clientId, hard){
   if(hard === 'E' || hard === 'I') return {k:hard, why:'신고번호·필증', sure:true};
   const d = IO_DECL(subj + ' ' + body); if(d) return {k:d, why:'신고번호 끝자리', sure:true};
@@ -195,7 +204,7 @@ function classifyIO(subj, body, clientId, hard){
   const a = ioScore(subj, 3), b = ioScore(String(body || '').slice(0, 400), 1), ph = ioPartyHint(subj);
   let i = a.i + b.i + (ph === 'I' ? 3 : 0), e = a.e + b.e + (ph === 'E' ? 3 : 0);
   if(i !== e) return {k:i > e ? 'I' : 'E', why:`제목·본문 단서 수입 ${i} : 수출 ${e}`, sure:Math.abs(i - e) >= 3, i, e};
-  const n = {I:0, E:0}; db.records.filter(r => r.clientId === clientId).sort(byDateDesc).slice(0, 15).forEach(r => { const k = caseCode(r.type); if(k === 'I' || k === 'E') n[k]++; });
+  const n = ioMain(clientId);
   return {k:n.E > n.I ? 'E' : n.I ? 'I' : '', why:'업체 주 업무', sure:false, i, e};
 }
 const SPECIAL_TYPE = [                                                       // 제목에 그 업무 자체를 요청할 때만

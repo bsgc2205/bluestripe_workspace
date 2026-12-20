@@ -3,9 +3,7 @@
 function collectApi(params){
   const cfg = db.settings.mail || {};
   if(!cfg.endpoint || !cfg.token) return Promise.reject(new Error('Apps Script 주소와 토큰이 없습니다'));
-  const u = new URL(cfg.endpoint); u.searchParams.set('token', cfg.token);
-  Object.entries(params).forEach(([k,v]) => u.searchParams.set(k, v));
-  return fetch(u.href).then(r => r.json()).then(j => { if(!j.ok) throw new Error(j.error || '응답 오류'); return j; });
+  return gasGet(cfg, params, {long:true}).then(j => { if(!j.ok) throw new Error(j.error || '응답 오류'); return j; });   // 12/20 보안: POST 본문
 }
 function matchClientText(text){ return findClient(text); }
 function caseFromItems(c, group){
@@ -39,7 +37,7 @@ function collectNewRecord(c, group){
   r.history.push({at:nowIso(), by:'', text:`${COLLECT_OPEN_DAYS}일 안 자료 — 진행 중으로 생성(${k === 'accept' ? '수리완료' : '통관완료'}? 확인 필요, 정산 대기). UNI-PASS·필증으로 확인되면 실제 날짜로 확정`});
   return r;
 }
-/* 신고번호·B/L로 기존 기록 찾기: 파일명이 '300777M.pdf'처럼 신고번호 뒷자리뿐이어도 UNI-PASS로 채워진 기록의 신고번호(13675-26-300777M)와 맞춤 */
+/* 신고번호·B/L로 기존 기록 찾기: 파일명이 '123456X.pdf'처럼 신고번호 뒷자리뿐이어도 UNI-PASS로 채워진 기록의 신고번호(12345-26-123456X)와 맞춤 */
 const refTail = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 /* 기록의 식별번호 전부(대표 B/L·신고번호 + 분할·정정으로 추가된 refs). kind: 'decl' | 'bl' | 없으면 전부 */
 function recKeys(r, kind){
@@ -430,7 +428,7 @@ function viewInbox(){
       ${pend.map((x,i) => `<tr><td>${safeUrl(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name)}${(x.special || []).length ? ` <span class="stamp sm">특이</span>` : ''}</td><td>${esc(x.kind)} / ${esc(x.path)}</td><td>${esc(x.created)}</td><td>${x.mail ? esc(x.mail.subject) : ''}</td>
         <td><div class="btn-row"><select data-pend-client="${esc(pendKey(x))}"><option value="">업체 선택</option>${opts(sortedClients().map(c => [c.id, c.name]), x.sug || '')}</select><button class="mini strong" data-pend-apply="${esc(pendKey(x))}">반영</button><button class="mini ghosty" data-pend-drop="${esc(pendKey(x))}">업무 아님</button></div></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="empty">미분류 자료가 없습니다.</p>'}
-    <p class="hint">자료는 ① 신고번호·B/L이 같은 기록(파일명이 ‘300777M.pdf’처럼 신고번호 뒷자리뿐이어도 UNI-PASS로 채워진 신고번호와 맞춤) ② 파일명·폴더명·연결된 메일의 업체명·약칭·보낸 사람 메일 순으로 업체를 찾습니다. 업체 정보의 검색어에 약칭과 담당자 메일 주소를 넣고 ‘지금 확인’을 누르면 미분류 자료를 다시 맞춰 봅니다.</p>`;
+    <p class="hint">자료는 ① 신고번호·B/L이 같은 기록(파일명이 ‘123456X.pdf’처럼 신고번호 뒷자리뿐이어도 UNI-PASS로 채워진 신고번호와 맞춤) ② 파일명·폴더명·연결된 메일의 업체명·약칭·보낸 사람 메일 순으로 업체를 찾습니다. 업체 정보의 검색어에 약칭과 담당자 메일 주소를 넣고 ‘지금 확인’을 누르면 미분류 자료를 다시 맞춰 봅니다.</p>`;
 }
 function applyStatus(st){
   if(!st || !st.date || !(st.rows || []).length) return null;

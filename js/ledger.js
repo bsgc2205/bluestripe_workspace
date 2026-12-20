@@ -20,7 +20,7 @@ function refKindOf(no){
   if(/^(INV|CI|PI)[-_ ]?|invoice/i.test(s)) return 'inv';
   return /^[A-Z]{3,4}[A-Z0-9]{5,}$/i.test(s.replace(/[-\s]/g, '')) ? 'bl' : 'etc';
 }
-/* 같은 번호인지: 신고번호는 뒷자리(파일명 '300777M')만 있어도 같은 것으로 본다 */
+/* 같은 번호인지: 신고번호는 뒷자리(파일명 '123456X')만 있어도 같은 것으로 본다 */
 function sameRef(a, b){
   const x = refTail(a), y = refTail(b);
   if(!x || !y) return false;
@@ -146,7 +146,7 @@ function caseNextBtn(r){
 }
 function linkChipsHTML(r){
   const chip = (id, pre) => { const x = db.records.find(y => y.id === id); return x ? `<button class="tag link-chip" data-edit-rec="${esc(x.id)}" title="${esc(x.title)}">${pre} ${esc(x.caseNo || x.title.slice(0, 20))}</button>` : ''; };
-  return (r.linkFrom ? chip(r.linkFrom, '← 상담') : '') + (r.linkTo || []).map(id => chip(id, '→ 이어짐')).join('');
+  return (r.linkFrom ? chip(r.linkFrom, '← 상담') : '') + (r.linkTo || []).map(id => chip(id, '→ 이어짐')).join('') + (r.followOf ? chip(r.followOf, '← 원 사건') : '') + (r.follows || []).filter(x => x.rid).map(x => chip(x.rid, `→ ${x.kind} 후속`)).join('');   // 12/20 P1
 }
 function recLedgerHTML(r){
   const refs = (r.refs || []).map(x => `<span class="ref" title="${esc((REF_KIND[x.kind] || '') + (x.why ? ' · ' + x.why : '') + (x.at ? ' · ' + x.at : ''))}">${hl(x.no)}</span>`).join('');
