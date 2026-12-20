@@ -163,6 +163,8 @@ function openRecord(r, preset = {}){
         mdfy: fd.get('mdfyNo') ? {dcshSbmtNo: String(fd.get('mdfyNo')).trim(), dgcnt: String(fd.get('mdfyDg') || '').trim(), date: fd.get('mdfyDt') || ''} : null
       });
       rec.updatedBy = me ? me.id : '';
+      if(!isNew && before.clientId !== rec.clientId && rec.clientId && (rec.mails || []).length && typeof threadKey === 'function'){   // 12/20 ③: 사람이 고친 업체를 그 메일 대화에도 기억(같은 대화 다음 메일도 이 업체로, 자동 정정이 되돌리지 않음)
+        db.mailClient = db.mailClient || {}; rec.mails.forEach(m => { const k = threadKey(m.subject || ''); if(k.length >= 4) db.mailClient[k] = rec.clientId; }); }
       if(usedProc) rec.procId = usedProc;
       if(procLoaded) setProcVer(rec, db.procedures.find(x => x.id === procLoaded));
       if(!rec.lawSnap && status !== '완료') snapLaws(rec);
@@ -178,8 +180,18 @@ function openRecord(r, preset = {}){
       } else toast(preset.complete ? '완료 처리했습니다.' : '기록을 수정했습니다.');
     },
     onDelete: isNew ? null : () => {
-      if(!confirm(`‘${rec.title}’ 기록을 삭제할까요?`)) return false;
-      db.records = db.records.filter(x => x.id !== rec.id); toast('기록을 삭제했습니다.');
+      const mids = (rec.mails || []).map(m => m.id);
+      if(!confirm(`‘${rec.title}’ 기록을 삭제할까요?${mids.length ? `\n붙어 있던 메일 ${mids.length}통은 미연결(customs@ 메일)로 돌아갑니다 — 새로 접수하거나 다른 기록에 붙이세요.` : ''}`)) return false;
+      db.records = db.records.filter(x => x.id !== rec.id);
+      if(mids.length){                                                     // 12/20 ③: 메일이 '처리함'에 묻히지 않게 미연결로 되돌림 — 같은 대화를 다시 자동 접수하지는 않음(사람이 고름)
+        const ids = new Set(mids);
+        db.mailSeen = (db.mailSeen || []).filter(id => !ids.has(id));
+        db.intakeOff = [...new Set([...(db.intakeOff || []), ...mids])].slice(-5000);
+        Object.keys(db.mailThreads || {}).forEach(k => { if(db.mailThreads[k] === rec.id) delete db.mailThreads[k]; });
+        Object.keys(db.mailBlock || {}).forEach(k => { db.mailBlock[k] = db.mailBlock[k].filter(x => x !== rec.id); if(!db.mailBlock[k].length) delete db.mailBlock[k]; });
+        if(typeof autoLog === 'function') autoLog('recDel', 1, {mails:mids.length, auto:rec.createdBy === 'auto'});
+      }
+      toast(mids.length ? `기록을 삭제했습니다. 메일 ${mids.length}통은 확인함 ‘미연결 메일’로 돌아갔습니다.` : '기록을 삭제했습니다.');
     },
     onOpen(f){
       const N = n => f.elements.namedItem(n), X = n => f.querySelector(`[data-x="${n}"]`);
@@ -633,6 +645,7 @@ function openClient(c){
         <label>관세 납부 방식 <span class="hint">${cl.payAuto && cl.payAuto.mode === 'monthly' ? `자동 판단: 월별납부고지서 메일 ${esc(cl.payAuto.last || '')}` : '자동: 월별납부고지서를 보낸 메일로 판단'}</span><select name="payMode">${opts([['', '자동'], ['each', PAY_MODE.each], ['monthly', PAY_MODE.monthly]], cl.payMode || '')}</select></label>
         <label>부가세 납부유예 <span class="hint">${cl.vatDeferAuto ? `자동: 필증에 납부유예 표시(${esc(cl.vatDeferAuto.declNo || '')})` : '자동: 필증의 납부유예 표시·징수형태 14로 판단'}</span><select name="vatDefer">${opts([['', '자동'], ['on', '납부유예 업체 (수입 때 부가세 안 냄)'], ['off', '아님']], cl.vatDefer || '')}</select></label>
         <label>결과(필증) 전달 <span class="hint">자동 종결 조건 — 필증 송부 메일·체크로 확인</span><select name="delivSkip">${opts([['', 'Workspace에서 확인(기본)'], ['on', '따로 전달 — 확인 없이 종결']], cl.delivSkip ? 'on' : '')}</select></label>
+        <label>월 수출내역서 <span class="hint">${cl.expStmt && cl.expStmt.by === 'mail' ? `자동 판단: 내역서 메일(${esc(cl.expStmt.at || '')})` : '자동: 수출(통관)내역서 보낸 메일로 판단'} — 수출은 건별 정산서 없이 필증 회신으로 종결</span><select name="expStmt">${opts([['', '자동'], ['on', '월말 수출내역서 보내는 업체'], ['off', '보내지 않음']], cl.expStmtOff ? 'off' : cl.expStmt && cl.expStmt.by !== 'mail' ? 'on' : '')}</select></label>
         <label>수출 업무 범위 <span class="hint">기본값 — 건마다 바꿀 수 있음</span><select name="scope">${opts([['', '수출통관'], ['logi', '수출통관 + 물류 핸들링'], ['extra', '개별 검토·증명서 등 부가업무']], cl.scope || '')}</select></label>
       </div>
       <div class="row2">
@@ -663,6 +676,10 @@ function openClient(c){
       cl.openDate = fd.get('openDate') || ''; cl.address = fd.get('address').trim(); cl.ecm = String(fd.get('ecm') || '').trim(); cl.tel = String(fd.get('tel') || '').trim();
       if((bizChanged || isNew) && (db.settings.mail || {}).endpoint) setTimeout(() => checkClientsExt([cl], true), 600);   // 사업자번호가 바뀌면 통관고유부호·국세청 상태 바로 확인
       cl.role = fd.get('role') || ''; cl.billDefault = fd.get('billDefault') || '';
+      { const es = fd.get('expStmt') || '';                                   // 12/20 ②
+        if(es === 'on'){ if(!cl.expStmt || cl.expStmt.by === 'mail') cl.expStmt = {at:today(), by:me ? me.id : 'manual'}; delete cl.expStmtOff; }
+        else if(es === 'off'){ cl.expStmtOff = {at:today(), by:me ? me.id : ''}; delete cl.expStmt; }
+        else { delete cl.expStmtOff; if(cl.expStmt && cl.expStmt.by !== 'mail') delete cl.expStmt; } }
       { const ds = fd.get('delivSkip') === 'on'; if(ds !== !!cl.delivSkip){ if(ds) cl.delivSkip = {at:today(), by:me ? me.id : ''}; else delete cl.delivSkip; } }   // 11/22 ③
       { const pm = fd.get('payMode') || ''; if(pm !== (cl.payMode || '')){ cl.payMode = pm; if(typeof fixDutyDues === 'function') setTimeout(() => { const n = fixDutyDues(); if(n){ commit(); toast(`관세 납부기한 ${n}건을 납부 방식에 맞게 고쳤습니다.`); } }, 50); } }   // 11/16 e
       { const vd = fd.get('vatDefer') || ''; if(vd !== (cl.vatDefer || '')){ cl.vatDefer = vd; if(typeof fixDutyDues === 'function') setTimeout(() => { const n = fixDutyDues(); if(n){ commit(); toast(`관세 납부기한 ${n}건을 정리했습니다(부가세 납부유예).`); } }, 50); } }   // 11/17

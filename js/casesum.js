@@ -264,8 +264,10 @@ function exportState(r){
   if(ph === 'fix') blk.push('세관 보완 대기'); if(ph === 'insp') blk.push('검사 대응');
   if(w && w.who) blk.push(`${WAIT_PARTY[w.who] || w.who} 회신 대기`);
   if(r.status === '보류') return {k:'pre', t:'보류', blk};
-  if(!st.accept) return {k:'pre', t:['recv', 'docs'].includes(ph) ? '접수·서류 확인' : '신고 진행', blk};
-  if(!st.customs){
+  if(!st.accept && !st.customs) return {k:'pre', t:['recv', 'docs'].includes(ph) ? '접수·서류 확인' : '신고 진행', blk};
+  /* 12/20 ②: 수출은 수리 → 필증 회신으로 종결(건별 정산서 없음). 선적 확인은 물류까지 맡는 업체만 단계로, 나머지는 완료 뒤 적재기한으로 */
+  if(!(typeof recDelivered === 'function' && recDelivered(r))) return {k:'after', t:'수리완료 · 필증 회신 전', blk, act:'필증 회신(화주에 수출신고필증 송부)'};
+  if(!st.customs && recScope(r) === 'logi'){
     const etd = (r.ship || {}).etd, ld = (r.deadlines || []).find(x => x.kind === '수출물품 적재기한' && !x.done);
     const ldTxt = ld ? ` · 적재기한 ${mmdd(ld.due)}${daysLeft(ld.due) <= 7 ? (daysLeft(ld.due) < 0 ? ' 지남' : ' 임박') : ''}` : '';
     if(!etd) return {k:'ship', t:`선적 대기 · 일정 확인 필요${ldTxt}`, blk, act:recScope(r) === 'logi' ? '선적 일정 확정(부킹)' : '포워더·화주에 선적 일정 확인'};
@@ -275,8 +277,7 @@ function exportState(r){
   const u = r.unipass || {}, fixing = (u.mdfy && !/승인|완료|수리|취하|반려/.test(u.mdfy));
   const open = (r.checklist || []).filter(x => ckOpen(x) && !isLogiItem(r, x.text));
   if(fixing || open.length) return {k:'after', t:`후속 처리 · ${fixing ? '정정 진행' : String(open[0].text).slice(0, 24)}`, blk, act:fixing ? '정정 진행 확인' : open[0].text};
-  const b = billState(r);
-  return {k:'closeable', t:`업무 종결 가능 · ${b.t}`, blk, act:b.k === 'none' ? '정산서(청구서) 발송' : '완료 처리'};
+  return {k:'closeable', t:'업무 종결 가능 · 필증 회신 완료', blk, act:'완료 처리'};
 }
 /* 11/16 c 수입 단계: 신고 전(서류·신고) → 수리·통관 확인 → 후속 처리 → 종결 가능 (수출 exportState와 같은 틀) */
 function importState(r){

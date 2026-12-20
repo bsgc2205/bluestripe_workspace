@@ -447,31 +447,74 @@ function autoIntake(opts = {}){ return holdIdx(() => autoIntake0(opts)); }
 function autoIntake0(opts){
   const made = [], linked = [], plan = [];
   const since = opts.since || [addPeriod(today(), -14, 'd'), mailWatchFrom()].sort().slice(-1)[0];
-  const newBL = new Set();
+  const newBL = new Set(), off = new Set(db.intakeOff || []);
   intakeThreads(opts).slice().sort((a, b) => a.ms[0].date < b.ms[0].date ? -1 : 1).forEach(t => {   // 오래된 대화부터: 서류 전달 → 청구서 → 정산서 순으로 이어지게
     if(String(t.last.date).slice(0, 10) < since) return;
+    if(t.ms.some(m => off.has(m.id))) return;                                               // 12/20 ③: 접수 취소·기록 삭제로 돌려놓은 메일은 다시 자동 접수하지 않음(사람이 고름)
     const f = threadFlags(t), bls = threadBLs(t);
     const ci = t.ms.map(m => ({m, cm:certMail(m)})).filter(x => x.cm && x.cm.decl && x.cm.date >= since && (!f.ref || x.cm.byFile));
-    const why = ci.length ? 'cert' : f.ref ? '' : f.asked ? 'asked' : f.docs && bls.length ? 'docs' : f.bill && bls.length ? 'bill' : f.work ? 'work' : '';
+    /* 12/20 ②: 수출은 B/L이 신고·수리 뒤에 나오므로 접수 근거가 아님 — 수출 대화는 CI·PL 첨부(서류 전달)·의뢰 메일로 접수, B/L만 온 대화·청구서로는 새 건을 만들지 않음 */
+    const expLike = !ci.length && !!f.client && expThread(t, f.client);
+    const docsOk = f.docs && (expLike ? threadHasCiPl(t) : bls.length);
+    const why = ci.length ? 'cert' : f.ref ? '' : f.asked ? 'asked' : docsOk ? 'docs' : f.bill && bls.length && !expLike ? 'bill' : f.work ? 'work' : '';
     if(!why) return;
     const c = f.client;
     if(!c) return;                                                                          // 업체 미인식 → 메일 화면 표시, 업체 등록 후 다음 불러오기 때 접수
-    if(why === 'cert' || bls.length <= 1){
+    if(why === 'cert' || bls.length <= 1 || expLike){
       if(t.ms.some(x => mailRecord(x))) return;                                             // 이미 있는 건은 autoAttachMails가 붙임
       if(ci.length && refLookup({declNo:ci[0].cm.decl}).cands.length) return;   // 같은 번호 기록이 있으면(여러 건이어도) 새로 만들지 않음
+      if(why !== 'cert'){                                                                   // 12/20 ①: 같은 업체·같은 인보이스(또는 같은 제목) 기록이 90일 안에 있으면 새로 만들지 않음
+        const dup = intakeDup(t, c, expLike ? [] : bls);
+        if(dup && dup.many) return;                                                         // 후보가 여럿 → 이 대화만 미연결로 남김(확인함 '중복 기록'에서 합치면 다음 불러오기 때 저절로 붙음)
+        if(dup){
+          if(opts.dry) return;
+          let n = 0; t.ms.forEach(x => { if(mailBlocked(dup.r.id, x.id)) return; if(attachMail(dup.r, x, 'tok')) n++; seeMail(x.id); });
+          if(n){ addHist(dup.r, `메일 ${n}통 연결 — 새로 접수하지 않음(같은 건: ${dup.why}) “${String(t.last.subject || '').slice(0, 80)}”`); linked.push(dup.r); }
+          return;
+        }
+      }
     }
-    const targets = why === 'cert' || !bls.length ? [''] : bls;
+    const targets = why === 'cert' || !bls.length || expLike ? [''] : bls;
     targets.forEach(bl => {
       const ex = bl ? recordByBL(bl) : null;
       if(opts.dry){ if(!ex && !(bl && newBL.has(bl))){ plan.push({client:c.name, bl, why, subject:t.ms[0].subject, date:String(t.ms[0].date).slice(0, 10)}); if(bl) newBL.add(bl); } return; }
       if(ex){ let n = 0; t.ms.forEach(x => { if(mailBlocked(ex.id, x.id)) return; if(attachMail(ex, x)) n++; seeMail(x.id); }); if(n){ addHist(ex, `메일 ${n}통 연결 (B/L ${bl}, ${WHY_LABEL[why]})`); linked.push(ex); } return; }
-      const r = intakeRecord(t, c, why, bl, bls, ci);
+      const r = intakeRecord(t, c, why, bl, expLike ? [] : bls, ci);
       if(f.how && f.how !== 'manual') addHist(r, `업체 추정: ${HOW_LABEL[f.how] || f.how}${f.howWhy ? ` (${f.howWhy})` : ''} — 업체가 틀리면 기록에서 업체를 바꾸세요`);
       made.push(r);
     });
   });
   return opts.dry ? plan : Object.assign(made, {linked});
 }
+/* 12/20 ① 자동 접수 직전 중복 검사: 같은 업체의 진행 중 기록 또는 90일 안에 시작·완료한 기록 중
+   ㉠ 이름표 붙은 인보이스 번호가 같거나(완료 건 포함) PO 번호가 같거나(진행 중만 — PO는 분할 선적으로 여러 건일 수 있음)
+   ㉡ 정리한 제목이 같고(10자 이상, 숫자 3자리 이상 포함)
+   B/L·신고번호가 서로 다르지 않은 기록. 하나면 그 기록, 여럿이면 {many} */
+const normTitle = s => String(s || '').toUpperCase().replace(/[^0-9A-Z가-힣]/g, '');
+function intakeDup(t, c, bls){
+  const since = addPeriod(today(), -90, 'd');
+  const lt = new Set(t.ms.flatMap(m => labelRefs([m.subject, docFiles(m).join(' ')].join(' ')).map(x => x.key)));
+  const ttl = normTitle(cleanSubj(t.ms[0].subject)), decl = t.ms.map(mailDecl).find(Boolean), bk = bls.map(refKey);
+  const out = [];
+  db.records.forEach(r => {
+    if(r.clientId !== c.id || r.status === '보류') return;
+    if(r.status === '완료' && !((r.date || '') >= since || (r.startDate || '') >= since)) return;
+    const rt = new Set([r.title, ...(r.mails || []).map(m => m.subject), ...(r.mails || []).flatMap(m => m.files || [])].flatMap(x => labelRefs(x).map(y => y.key)));
+    const tk = [...lt].find(k => rt.has(k) && (k.startsWith('IV#') || r.status !== '완료'));
+    const th = !tk && ttl.length >= 10 && /\d{3,}/.test(ttl) && normTitle(cleanSubj(r.title)) === ttl;
+    if(!tk && !th) return;
+    if(bk.length && r.bl && !bk.includes(refKey(r.bl))) return;                             // B/L이 다르면 다른 선적
+    if(decl && r.refNo && kDecl(decl) !== kDecl(r.refNo)) return;                           // 신고번호가 다르면 다른 신고
+    out.push({r, why:tk ? `${tk.startsWith('IV#') ? '인보이스' : 'PO'} ${tk.slice(3)}` : '같은 제목'});
+  });
+  return out.length === 1 ? out[0] : out.length > 1 ? {many:true} : null;
+}
+/* 12/20 ②: 수출 대화인가 — 업체·제목·본문 단서로 추정한 유형이 수출신고 */
+function expThread(t, c){
+  const subj = t.ms.map(m => m.subject || '').join(' '), txt = t.ms.map(m => (m.subject || '') + ' ' + String(m.snippet || '').slice(0, 200)).join(' ');
+  return (typeof guessType === 'function' ? guessType(txt, c.id, subj) : '') === '수출신고';
+}
+function threadHasCiPl(t){ return t.ms.some(m => docFiles(m).some(f => docTypes(f).some(x => x === 'Invoice' || x === 'Packing List'))); }
 /* 제목: 청구서·서류 메일은 [통관예상경비청구서 품명] 머리말에 품명이 들어 있어 RE:/FW:만 뗀다 */
 function intakeTitle(subject, why){
   if(why !== 'bill' && why !== 'docs' && why !== 'work') return cleanSubj(subject);
@@ -655,8 +698,17 @@ function keyBase(k){
   return keyMemo.base.get(k) || '';
 }
 /* 제목·첨부에서 찾는 번호: B/L·신고번호·PO·인보이스·작업번호·운송장 (영문+숫자 4자리 이상, 숫자만이면 8자리 이상). 전화·사업자번호·날짜·파일 시각은 뺀다 */
+/* 12/20 ①: 이름표가 붙은 인보이스·PO 번호 — 'CI. 1/141026', 'C/I NO: 1-141026', 'INVOICE# A123', 'P/O 4500123'.
+   번호가 짧거나 '/'가 들어 있어 일반 번호 규칙(숫자만이면 8자리 이상)에 걸리지 않게 이름표째로 'IV#…'·'PO#…' 키를 만든다(숫자 4개 이상) */
+const LABEL_REF = /(?:^|[^A-Z0-9])(C\/?I|INV(?:OICE)?|P\/?O)(?![A-Z])(?:\s*NO)?[\s.:#-]*([A-Z0-9][A-Z0-9\/-]{2,}[A-Z0-9])/g;
+function labelRefs(text){
+  const out = [], s = String(text || '').toUpperCase(); let m;
+  LABEL_REF.lastIndex = 0;
+  while((m = LABEL_REF.exec(s))){ const num = m[2].replace(/[\/-]/g, ''); if((num.match(/\d/g) || []).length < 4) continue; const kind = m[1][0] === 'P' ? 'PO' : 'IV'; out.push({kind, key:kind + '#' + num, no:m[2]}); }
+  return out;
+}
 function refTokens(text){
-  const out = new Set();
+  const out = new Set(labelRefs(text).map(x => x.key));
   String(text || '').toUpperCase().split(/[\s_\/|,;:()\[\]<>'"#*+=~]+/).forEach(w => (w.match(/[A-Z0-9][A-Z0-9-]{4,}[A-Z0-9]/g) || []).forEach(x => {
     if(/^\d{2,4}-\d{3,4}-\d{4}$|^\d{3}-\d{2}-\d{5}$|^(19|20)\d{2}-?\d{2}-?\d{2}$/.test(x)) return;
     const k = x.replace(/-/g, ''), d = (k.match(/\d/g) || []).length;
@@ -687,12 +739,12 @@ function mailIdx(){
   const tok = new Map(), addr = new Map(), cnee = new Map(), recTok = new Map();
   const vote = (map, k, cid, src) => { if(!k) return; if(!map.has(k)) map.set(k, new Map()); const m = map.get(k); if(!m.has(cid)) m.set(cid, new Set()); m.get(cid).add(src); };
   const byId = new Map((mailCache || []).map(m => [m.id, m]));
-  const recent = addPeriod(today(), -20, 'd');
+  const recent = addPeriod(today(), -20, 'd'), recent90 = addPeriod(today(), -90, 'd');
   db.records.forEach(r => {
     const ms = (r.mails || []).map(x => byId.get(x.id) || {subject:x.subject, from:x.from, attachments:x.files || []});
     const toks = new Set([...[r.bl, r.refNo, ...(r.refs || []).map(x => x.no)].filter(Boolean).flatMap(x => refTokens(x)), ...ms.flatMap(m => refTokens([m.subject, docFiles(m).join(' ')].join(' ')))]);
-    const live = r.status !== '완료' || (r.date || '') >= recent;
-    toks.forEach(k => { if(r.clientId) vote(tok, k, r.clientId, 'r' + r.id); if(live){ if(!recTok.has(k)) recTok.set(k, new Set()); recTok.get(k).add(r.id); } });
+    const live = r.status !== '완료' || (r.date || '') >= recent, live90 = r.status !== '완료' || (r.date || '') >= recent90;   // 12/20 ①: 인보이스 번호는 90일 안에 끝난 기록까지
+    toks.forEach(k => { if(r.clientId) vote(tok, k, r.clientId, 'r' + r.id); if(live || (live90 && k.startsWith('IV#'))){ if(!recTok.has(k)) recTok.set(k, new Set()); recTok.get(k).add(r.id); } });
     if(!r.clientId) return;
     if(isFwdClient(db.clients.find(c => c.id === r.clientId))) return;
     ms.forEach(m => { mailPeers(m).forEach(a => vote(addr, peerKey(a), r.clientId, 'r' + r.id)); consigneeNames(m.subject).forEach(n => vote(cnee, n.toUpperCase(), r.clientId, 'r' + r.id)); });

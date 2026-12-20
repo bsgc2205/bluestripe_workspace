@@ -240,14 +240,19 @@ function recDupCandidates(){
   const tail = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
   const groups = new Map();
   const put = (k, r) => { if(!groups.has(k)) groups.set(k, []); groups.get(k).push(r); };
+  const ivNo = {};
   db.records.forEach(r => {
     if(!r.clientId) return;
     const d = tail(r.refNo); if(d.length >= 10) put(r.clientId + '|d|' + d, r);
     const b = tail(r.bl); if(b.length >= 6 && !(typeof BOGUS_REF !== 'undefined' && BOGUS_REF.test(b))) put(r.clientId + '|b|' + b, r);
+    if(typeof labelRefs === 'function'){                                    // 12/20 ①: 이름표 붙은 인보이스 번호(제목·메일 제목·첨부 이름)
+      const iv = new Map(); [r.title, ...(r.mails || []).map(m => m.subject), ...(r.mails || []).flatMap(m => m.files || [])].forEach(x => labelRefs(x).forEach(y => { if(y.kind === 'IV' && !iv.has(y.key)) iv.set(y.key, y.no); }));
+      iv.forEach((no, k) => { put(r.clientId + '|i|' + k, r); ivNo[k] = ivNo[k] || no; });
+    }
   });
   groups.forEach((rs, k) => {
     if(rs.length < 2) return;
-    const byDecl = k.includes('|d|');
+    const byDecl = k.includes('|d|'), byInv = k.includes('|i|');
     for(let i = 0; i < rs.length; i++) for(let j = i + 1; j < rs.length; j++){
       const a = rs[i], b = rs[j], pk = dupPairKey(a.id, b.id);
       if(seen.has(pk) || not.has(pk)) continue;
@@ -257,7 +262,8 @@ function recDupCandidates(){
         if(typeof caseCode === 'function' && caseCode(a.type) !== caseCode(b.type)) continue;
       }
       seen.add(pk);
-      out.push({a, b, lvl:byDecl ? 3 : 1, why:byDecl ? `신고번호 같음 (${a.refNo})` : `B/L 같음 (${a.bl})`});
+      if(byInv){ const ba = tail(a.bl), bb = tail(b.bl); if(ba && bb && ba !== bb) continue; }   // 인보이스가 같아도 B/L이 다르면 분할 선적
+      out.push({a, b, lvl:byDecl ? 3 : 1, why:byDecl ? `신고번호 같음 (${a.refNo})` : byInv ? `인보이스 번호 같음 (${ivNo[k.split('|i|')[1]] || ''})` : `B/L 같음 (${a.bl})`});
     }
   });
   return out.sort((x, y) => y.lvl - x.lvl);

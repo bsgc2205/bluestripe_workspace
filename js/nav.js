@@ -105,7 +105,7 @@ function procLogHTML(){
 /* 11/15: 확인함 처리 뜻 통일 — 확정(근거 보고 반영) · 연결 변경(기록·업체 바꿈) · 나중에(날짜까지 숨김) · 업무 아님(목록에서 빼되 '나중에·제외' 탭에서 복구)
    종류별 탭 + 20건 페이지. 행마다 key가 있어 '나중에'를 기억한다(db.checkLater). */
 const CHK_PAGE = 20;
-const CHK_BUNDLES = [['link', '메일·자료 연결', ['mail', 'nocl', 'amb', 'pend', 'cert', 'recdup', 'viachk']], ['stage', '업무 단계', ['collchk', 'ledger', 'typechk', 'procpick', 'pver', 'doneblk', 'billtbd']], ['money', '정산·관세', ['stlduty', 'stlun']], ['ask', '문의 회신', ['rvdraft']], ['etc', '알림·기타', []]];   // 11/20
+const CHK_BUNDLES = [['link', '메일·자료 연결', ['mail', 'nocl', 'amb', 'pend', 'cert', 'recdup', 'viachk']], ['stage', '업무 단계', ['collchk', 'ledger', 'typechk', 'procpick', 'pver', 'doneblk', 'billtbd', 'loaddue']], ['money', '정산·관세', ['stlduty', 'stlun', 'stlmiss', 'expstmt']], ['ask', '문의 회신', ['rvdraft']], ['etc', '알림·기타', []]];   // 11/20
 function chkBundleOf(k){ if(k === 'off') return 'off'; const b = CHK_BUNDLES.find(x => x[2].includes(k)); return b ? b[0] : 'etc'; }
 let checkTab = '', checkPage = 0;
 const BTN = {
@@ -154,7 +154,7 @@ function checkGroups(){
   if(typeof recDupCandidates === 'function'){                              // 11/14 P2: 같은 신고번호·B/L 기록
     const rd = recDupCandidates();
     const lab = r => `${r.caseNo ? r.caseNo + ' ' : ''}${r.title}`.slice(0, 50) + ` (${r.status}, ${recDate(r)})`;
-    if(rd.length) g.push({k:'recdup', s:'중복 기록', title:'같은 신고번호·B/L 기록', why:'두 PC·Drive 합치기·묶음 필증 등으로 한 건이 두 기록이 됐을 수 있습니다 — 합치면 메일·자료·단계가 한 기록에 모입니다', rows:rd.map(x => { const [k, o] = recKeepFirst(x.a, x.b) <= 0 ? [x.a, x.b] : [x.b, x.a], key = 'rdup:' + dupPairKey(k.id, o.id);
+    if(rd.length) g.push({k:'recdup', s:'중복 기록', title:'같은 신고번호·B/L·인보이스 기록', why:'두 PC·Drive 합치기·묶음 필증 등으로 한 건이 두 기록이 됐을 수 있습니다 — 합치면 메일·자료·단계가 한 기록에 모입니다', rows:rd.map(x => { const [k, o] = recKeepFirst(x.a, x.b) <= 0 ? [x.a, x.b] : [x.b, x.a], key = 'rdup:' + dupPairKey(k.id, o.id);
       return {key, t1:`${clientName(k.clientId)} · ${x.why}`, t2:`남김: ${lab(k)} ← ${lab(o)}`, lvl:x.lvl === 3 ? 'chk' : 'ref', acts:BTN.ok(`data-rdup-merge="${esc(k.id)}|${esc(o.id)}"`, '합치기') + BTN.link(`data-rdup-swap="${esc(o.id)}|${esc(k.id)}" title="반대쪽을 남기고 합치기"`, '반대로') + BTN.link(`data-rdup-no="${esc(k.id)}|${esc(o.id)}"`, '다른 건') + BTN.later(key)}; })});
   }
   if(typeof rvCheckRows === 'function'){                                    // 11/22 e: 검토 문의 — 자동 1차 초안(규칙 기반), 우리가 답장을 보내면 저절로 빠짐
@@ -162,7 +162,8 @@ function checkGroups(){
     if(rr.length) g.push({k:'rvdraft', s:'문의 답변 초안', title:'문의 답변 초안 — HS·요건·FTA·통관 문의', why:'자동 처리 PC가 품목 DB·UNI-PASS 조회로 1차 초안을 만들어 둡니다(AI 아님). 확인·수정 후 회신하면 저절로 빠집니다. 판단이 필요하면 창 안의 검토 요청문을 Claude 앱에 붙여 넣으세요',
       rows:rr.map(x => ({...x.row, acts:BTN.ok(`data-rv="${esc(x.t.key)}"`, x.rv ? '초안 보기' : '초안 만들기') + BTN.later(x.row.key) + `<button class="mini ghosty" data-rv-skip="${esc(x.t.key)}" title="회신할 필요가 없는 문의로 뺍니다. 이 대화에 새 메일이 오면 다시 봅니다">답변 불필요</button>`}))});
   }
-  { const db2 = db.records.filter(r => r.status !== '완료' && r.doneBlock && ((r.doneBlock.ks || []).some(k => k !== 'duty') || (r.doneBlock.due && r.doneBlock.due < today())));   // 11/22 b: 관세 납부만 남은 건은 UNI-PASS·정산서로 저절로 풀리므로 기한이 지났을 때만   // 11/22 ③: 통관·청구는 확인됐는데 필수 업무가 남아 자동 종결을 멈춘 건(새 근거가 오면 저절로 풀림)
+  { const fresh = r => isExp(r) && (r.doneBlock.ks || []).every(k => k === 'deliv') && (stageOf(r).accept || stageOf(r).customs || '') > addPeriod(today(), -3, 'd');   // 12/20 ②: 수출 수리 직후 필증 회신 전은 3일 동안 보통 상태
+    const db2 = db.records.filter(r => r.status !== '완료' && r.doneBlock && !fresh(r) && ((r.doneBlock.ks || []).some(k => k !== 'duty') || (r.doneBlock.due && r.doneBlock.due < today())));   // 11/22 b: 관세 납부만 남은 건은 UNI-PASS·정산서로 저절로 풀리므로 기한이 지났을 때만   // 11/22 ③: 통관·청구는 확인됐는데 필수 업무가 남아 자동 종결을 멈춘 건(새 근거가 오면 저절로 풀림)
     if(db2.length) g.push({k:'doneblk', s:'종결 대기', title:'종결 대기 — 통관·청구는 확인, 필수 업무 남음', why:'결과(필증) 전달·물류 후속·회신 대기·관세 납부가 확인되면 저절로 완료됩니다(관세 납부만 남은 건은 납부기한이 지났을 때만 보임). 다른 경로로 처리했으면 아래 버튼으로 근거를 남기세요', rows:db2.map(r => ({key:'done:' + r.id, t1:`${r.caseNo || ''} ${clientName(r.clientId)} · ${r.title}`.slice(0, 90), t2:r.doneBlock.why, lvl:'chk',
       acts:((r.doneBlock.ks || []).includes('deliv') ? BTN.ok(`data-deliv-set="${esc(r.id)}"`, '결과 전달함') + BTN.link(`data-deliv-skip="${esc(r.clientId)}"`, '이 업체는 결과 전달 별도') : '') + ((r.doneBlock.ks || []).includes('wait') ? BTN.link(`data-cs-clear="${esc(r.id)}"`, '대기 해제') : '') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('done:' + r.id)}))}); }
   if(typeof resolveBillTo === 'function'){                                 // 11/14 P2: 포워더 의뢰 건 청구처 미정 — 11/21: '옮길 때 넣은 추정'도
@@ -189,6 +190,23 @@ function checkGroups(){
       : `이 PC: “${cv(x.mine).slice(0, 40)}” · ${x.by || '다른 PC'}: “${cv(x.theirs).slice(0, 40)}” · ${String(x.at).slice(5, 16).replace('T', ' ')}`, lvl:'chk',
     acts:x.del ? BTN.ok(`data-conf-ok="${esc(x.id)}"`, '살린 대로 확정') + BTN.link(`data-conf-theirs="${esc(x.id)}"`, '지우기')
       : BTN.ok(`data-conf-ok="${esc(x.id)}"`, '이대로 확정') + BTN.link(`data-conf-theirs="${esc(x.id)}"`, '다른 PC 값으로')}))});
+  if(typeof expStmtDue === 'function'){                                     // 12/20 ②: 월 수출내역서
+    const es = expStmtDue();
+    if(es.length) g.push({k:'expstmt', s:'수출내역서', title:'월 수출내역서 — 보낸 메일이 아직 없음', why:'수출은 건별 정산서 대신 월말에 수출(통관)내역서를 화주에게 보내 그달 진행 건을 확인합니다. customs@가 받는(참조) 내역서 메일이 오면 저절로 빠지고, 그 달 수출 건이 청구 완료(월 내역서)로 바뀝니다',
+      rows:es.map(x => ({key:`exps:${x.c.id}:${x.ym}`, t1:`${x.c.name} · ${+x.ym.slice(5)}월 수출내역서`, t2:`그 달 수출 ${x.n}건${x.late ? ' — 지난달 분, 발송 확인 필요' : ' — 이번 달 말일 발송'}`, lvl:x.late ? 'act' : 'chk',
+        acts:BTN.ok(`data-expstmt-set="${esc(x.c.id)}|${esc(x.ym)}"`, '보냄으로 표시') + BTN.link(`data-go="client" data-id="${esc(x.c.id)}"`, '업체 화면') + BTN.later(`exps:${x.c.id}:${x.ym}`)}))});
+  }
+  { const cut = addPeriod(today(), -30, 'd');                               // 12/20 ②: 수입 — 통관 뒤 30일 지났는데 정산서 발송 근거 없음(돈이 걸려 자동 완료하지 않음)
+    const sm = db.records.filter(r => r.status !== '완료' && r.status !== '보류' && isImp(r) && settleMode(r) !== 'monthly' && stageOf(r).customs && stageOf(r).customs <= cut && !stageOf(r).settle);
+    if(sm.length) g.push({k:'stlmiss', s:'정산서 미발송', title:'통관 30일 지남 — 정산서 발송 근거 없음', why:'정산서 메일(PDF)·정산서 폴더 파일이 오면 저절로 빠지고 자동 완료됩니다. 다른 경로로 보냈으면 기록에서 청구 완료를 표시하세요',
+      rows:sm.map(r => ({key:'stlm:' + r.id, t1:`${r.caseNo || ''} ${r.title}`.trim(), t2:`${clientName(r.clientId)} · 통관 ${stageOf(r).customs} · ${daysLeft(stageOf(r).customs) * -1}일 지남`, lvl:'chk', acts:BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('stlm:' + r.id)}))});
+  }
+  { const ld = db.records.filter(r => isExp(r) && r.status !== '보류' && (r.deadlines || []).some(d => d.kind === '수출물품 적재기한' && !d.done && daysLeft(d.due) <= 5));   // 12/20 ②: 완료한 수출 건 포함
+    if(ld.length) g.push({k:'loaddue', s:'적재기한', title:'수출 적재기한 임박·지남 — 선적완료 전', why:'수출신고수리일부터 30일 안에 적재해야 합니다(관세법 제251조, 넘기면 수리가 취소될 수 있음). UNI-PASS 선적완료가 확인되면 저절로 빠집니다. 늦어지면 적재기간 연장을 신청하세요',
+      rows:ld.map(r => { const d = r.deadlines.find(x => x.kind === '수출물품 적재기한' && !x.done), n = daysLeft(d.due);
+        return {key:'ld:' + r.id, t1:`${r.caseNo || ''} ${r.title}`.trim(), t2:`${clientName(r.clientId)} · 적재기한 ${d.due} (${n < 0 ? -n + '일 지남' : 'D-' + n})${r.status === '완료' ? ' · 업무는 완료' : ''}`, lvl:n < 0 ? 'act' : 'chk',
+          acts:BTN.ok(`data-dl-done="${esc(r.id)}|${esc(d.id)}"`, '선적 확인함') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('ld:' + r.id)}; })});
+  }
   if(typeof settleCheckGroups === 'function') settleCheckGroups(g);   // 11/19 정산서
   { const al = openAlerts().filter(a => a.kind !== 'ledger').sort((a, b) => String(b.at).localeCompare(String(a.at)));   // 11/20: '확인 알림' 화면을 확인함으로 합침(법령·요건·관세율·업체 정보 등)
     if(al.length) g.push({k:'alerts', s:'알림', title:'확인 알림 — 법령·요건·관세율·업체 정보 변경', why:'공공데이터·자동 처리에서 바뀐 점입니다. 자세한 내용·지난 알림은 ‘알림 화면’에서', rows:al.map(a => ({key:'alert:' + a.id, t1:`[${(typeof EXT_NAMES !== 'undefined' && EXT_NAMES[a.kind]) || a.kind}] ${a.title}`, t2:String(a.text || '').split('\n')[0].slice(0, 160), lvl:'chk',
