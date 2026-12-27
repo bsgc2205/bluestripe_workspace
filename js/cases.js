@@ -566,6 +566,7 @@ function inqAutoClose(r){
 }
 function evalStages(){
   let n = 0, done = 0, ck = 0;
+  if(typeof certPhase === 'function') n += certPhase();                    // 12/21 b P0-2: 필증 재판단을 먼저(자동 완료 판단보다 앞)
   n += expStmtScan();                                                       // 12/20 ②: 월 수출내역서 메일 → 그 달 수출 기록 청구 완료
   db.records.filter(r => r.status === '완료' && r.autoDone && /^문의 회신 완료/.test(r.autoDone.reason || '')).forEach(r => {   // 12/09: 자동 종결 뒤 추가 질의가 오면 다시 진행 중으로
     const d = m => String(m.date || '').replace(' ', 'T'), lo = (r.mails || []).filter(m => isOwn(m.from)).map(d).sort().slice(-1)[0] || '';   // 마지막 우리 답장보다 뒤에 받은 메일(늦게 들어온 메일도)

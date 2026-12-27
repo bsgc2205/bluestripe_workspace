@@ -43,9 +43,11 @@ async function gasGet(cfg, params, opt = {}){
   if(!cfg || !cfg.endpoint || !cfg.token) throw new Error('Apps Script 주소와 토큰이 없습니다');
   const init = {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:jstr({token:cfg.token, op:'get', q:params}), cache:'no-store'};
   const go = (url, o) => opt.long ? fetch(url, o).then(r => r.json()) : syncFetch(url, o);
-  if(!gasLegacy){
+  const okKey = 'bsgc-gas-post-ok', confirmed = (() => { try{ return localStorage.getItem(okKey) === cfg.endpoint; }catch(e){ return false; } })();
+  if(!gasLegacy || confirmed){
     const j = await go(cfg.endpoint, init);
-    if(!(j && j.ok === false && j.error === '알 수 없는 요청입니다')) return j;   // 새 서버는 조회 실패를 '…(조회)'로 구분
+    if(!(j && j.ok === false && j.error === '알 수 없는 요청입니다')){ if(!confirmed && j && (j.ok === true || /\(조회\)|토큰/.test(String(j.error || '')))){ try{ localStorage.setItem(okKey, cfg.endpoint); }catch(e){} } return j; }   // 새 서버는 조회 실패를 '…(조회)'로 구분
+    if(confirmed) throw new Error('Apps Script가 예전 판으로 바뀐 것 같습니다 — 배포.bat로 새 판을 다시 배포해 주세요(주소 방식 조회는 막혀 있음)');   // 12/21 b P1-12: 새 서버 확인 뒤 GET(토큰 주소) 호환 경로 사용 안 함
     gasLegacy = true;
     if(!gasLegacyWarned && typeof isAdmin === 'function' && isAdmin() && typeof toast === 'function'){ gasLegacyWarned = true; toast('Apps Script를 새 버전으로 배포해 주세요(배포.bat) — 지금은 예전 조회 방식으로 이어 갑니다.'); }
   }

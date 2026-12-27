@@ -142,11 +142,11 @@ function checkGroups(){
   const cm = db.records.filter(r => r.certMismatch && !r.certMismatch.ok && !(typeof certChk === 'function' && r.certChkSig !== certSig(r) && (certChk(r, {dry:true, force:true}) || {ex:[1]}).ex.length === 0));
   const cmAct = r => { const m = r.certMismatch, f = (r.files || []).find(x => x.name === m.file), b = [];
     if(m.kind === 'agency') b.push(BTN.ok(`data-cm-rel="${esc(r.id)}"`, '대행 관계 맞음'));
-    if(m.pm && (m.kind === 'party' || m.kind === 'agency' || m.kind === 'manual-client')) b.push(BTN.link(`data-cm-move="${esc(r.id)}"`, `${esc(clientName(m.pm))}(으)로 옮기기`));
+    if(m.pm && (m.kind === 'party' || m.kind === 'agency' || m.kind === 'manual-client' || m.kind === 'multi')) b.push(BTN.link(`data-cm-move="${esc(r.id)}"`, `${esc(clientName(m.pm))}(으)로 옮기기`));
     if(m.kind === 'conflict' || m.kind === 'bundle'){ if(f) b.push(BTN.link(`data-file-mv="${esc(r.id)}|${esc(f.id)}"`, '필증 옮기기·떼기')); b.push(BTN.ok(`data-cm-ok="${esc(r.id)}|case"`, '같은 사건 맞음')); }
     else b.push(BTN.ok(`data-cm-ok="${esc(r.id)}"`, '이대로 맞음'));
     return b.join('') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('cert:' + r.id); };
-  const CMW = {conflict:'신고번호·B/L이 이 기록과 다른 필증 — 맞는 기록으로 옮기세요(옮기면 그 필증으로 채운 번호·세액·단계·자동 완료를 다시 판단)', bundle:'이 기록의 필증이 없는 묶음 파일 — 다른 업체 필증은 이미 각 기록으로 나눔', party:'필증 화주가 다른 등록 업체 — 기록 업체가 틀렸으면 옮기기', agency:'이 업체가 필증의 대행 역할 — 맞으면 ‘대행 관계 맞음’(같은 수출입·역할·화주 조합은 다음부터 자동)', 'manual-client':'사람이 지정한 업체와 필증 화주가 다름'};
+  const CMW = {conflict:'신고번호·B/L이 이 기록과 다른 필증 — 맞는 기록으로 옮기세요(옮기면 그 필증으로 채운 번호·세액·단계·자동 완료를 다시 판단)', bundle:'이 기록의 필증이 없는 묶음 파일 — 다른 업체 필증은 이미 각 기록으로 나눔', party:'필증 화주가 다른 등록 업체 — 기록 업체가 틀렸으면 옮기기', agency:'이 업체가 필증의 대행 역할 — 맞으면 ‘대행 관계 맞음’(같은 수출입·역할·화주 조합은 다음부터 자동)', 'manual-client':'사람이 지정한 업체와 필증 화주가 다름', multi:'필증마다 화주가 다르거나 근거가 약함 — 맞는 화주를 고르세요', unreg:'필증 화주가 등록 업체가 아님 — 다른 업체 필증인지 확인', unverified:'필증에서 화주를 읽지 못함 — 다시 읽기를 기다리거나 필증을 직접 확인'};
   if(cm.length) g.push({k:'cert', s:'필증 확인', title:'필증 업체·사건 예외(자동 재판단 뒤 남은 것)', why:'정상 포워더·대행 관계, 이미 바로잡힌 건은 자동으로 빠집니다 — 남은 건만 사유대로 처리', rows:cm.map(r => ({key:'cert:' + r.id, t1:`${r.caseNo || ''} ${r.title}`,
     t2:`[${(typeof CERT_KIND_LAB !== 'undefined' && CERT_KIND_LAB[r.certMismatch.kind]) || '필증 업체 다름'}] ${r.certMismatch.why || `${clientName(r.clientId)} 기록 ← 필증 ${r.certMismatch.file} (${r.certMismatch.party})`}${r.certMismatch.n > 1 ? ` 외 ${r.certMismatch.n - 1}장` : ''} — ${CMW[r.certMismatch.kind] || '필증 파일 ' + (r.certMismatch.file || '')}`, lvl:'chk',
     acts:cmAct(r)}))});

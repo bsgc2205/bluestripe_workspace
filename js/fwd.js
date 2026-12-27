@@ -82,7 +82,7 @@ function billFromMails(r){
 const BILL_WHY = {manual:'직접 지정', mail:'청구서 메일 받는 사람', pair:'같은 화주·포워더의 확정된 지난 건', client:'화주 기본값', fwd:'포워더 기본값', move:'화주로 옮길 때 넣은 값'};
 function setBill(r, v, by, ref, st, why){
   const was = `${r.billTo || ''}/${billStOf(r)}`;
-  r.billTo = v || ''; r.billBy = v ? by : ''; r.billSt = v ? st : ''; r.billWhy = why || (v ? BILL_WHY[by] || '' : '');
+  r.billTo = v || ''; r.billBy = v ? by : ''; r.billSt = v ? st : ''; r.billWhy = why || (v ? BILL_WHY[by] || '' : ''); delete r.billId;   // 12/21 b: 새로 정하면 보존해 둔 청구 업체 id는 지움
   if(ref) r.billRef = ref; else delete r.billRef;
   return was !== `${r.billTo}/${r.billSt}`;
 }
@@ -103,7 +103,7 @@ function resolveBillTo(r){
   return true;
 }
 function caseLab(rid){ const x = db.records.find(y => y.id === rid); return x ? (x.caseNo || x.title || '').slice(0, 30) : ''; }
-function billLabel(r){ return r.billTo === 'via' ? `${clientName(r.via)}(포워더)` : r.billTo === 'self' ? `${clientName(r.clientId)}(화주)` : '미정'; }
+function billLabel(r){ if(r.billId && r.billId !== (r.billTo === 'via' ? r.via : r.billTo === 'self' ? r.clientId : '')) return `${clientName(r.billId)}(청구 업체)`; return r.billTo === 'via' ? `${clientName(r.via)}(포워더)` : r.billTo === 'self' ? `${clientName(r.clientId)}(화주)` : '미정'; }
 /* F5: 근거 메일이 옮겨지거나 떼이면 그 메일로 정한 청구처는 재확인 */
 function billSrcLost(r, mailIds){
   if(!r || !r.billRef || !r.billRef.mail || !mailIds.includes(r.billRef.mail) || billStOf(r) === 'sure') return false;
@@ -288,12 +288,13 @@ function moveToShipper(r, f, to, why, auto){
   addHist(r, `화주로 옮김${auto ? '(자동)' : ''}: ${clientName(wasClient)} → ${to.name} (근거: ${why}, 의뢰처 ${f.name}, 청구처 ${billLabel(r)} ${ST_LAB[billStOf(r)]})`);
 }
 /* F2 자동(11/22 ①): 필증의 수입자·수출자가 사업자번호로 확인된 업체 하나일 때만 승인 없이 옮김(제목 업체명·이름·유사 이름은 화면 '화주로 옮기기'에서) — 진행 중·최근 90일, 사람이 옮긴 적 없는 기록 */
-function autoMoveFwd(){
-  const cut = addPeriod(today(), -90, 'd'); let n = 0; const done = [];
+function autoMoveFwd(){                                                   // 12/21 b P1-10: 필증 재판단(certChk)과 같은 조건으로 — 화주 후보 종합·사건 근거·90일·사람 지정·되돌림 차단
+  let n = 0; const done = [];
   fwdClients().forEach(f => fwdMoveCands(f.id).forEach(x => {
-    if(!x.autoOk || !x.to || (x.r.status === '완료' && recDate(x.r) < cut)) return;
-    if((x.r.history || []).some(h => /^업체:|업체 .* → |화주로 옮김/.test(String(h.text || '')))) return;   // 사람이 업체를 바꾼 기록은 건드리지 않음
-    moveToShipper(x.r, f, x.to, x.why, true); n++; done.push(`${x.r.caseNo || x.r.title} ${f.name} → ${x.to.name}`);
+    if(!x.autoOk || typeof certChk !== 'function') return;
+    const was = x.r.clientId, b = cfSnap(x.r), k = certChk(x.r, {force:true});
+    if(k && k.moved && x.r.clientId !== was){ n++; done.push(`${x.r.caseNo || x.r.title} ${f.name} → ${clientName(x.r.clientId)}`); }
+    else if(k && (k.relinked || k.resolved)) cfLog(x.r, b, '필증 재판단');
   }));
   if(n){ if(typeof autoLog === 'function') autoLog('fwdmoveAuto', n); if(typeof logProc === 'function') logProc('move', `포워더 기록을 화주로 자동 이동 ${n}건: ${done.slice(0, 5).join(' / ')}${n > 5 ? ' …' : ''}`); }
   return n;
@@ -309,7 +310,7 @@ function openFwdMove(fid){
     onSave(fd){
       const picks = fd.getAll('mv').map(Number); let n = 0, skip = 0;
       picks.forEach(i => { const x = list[i]; if(!x) return; const to = db.clients.find(c => c.id === fd.get('to' + i)); if(!to){ skip++; return; }
-        moveToShipper(x.r, f, to, fd.get('to' + i) === (x.to || {}).id ? x.why : '직접 고름', false); n++; });
+        if(typeof certMoveRec === 'function') certMoveRec(x.r, to, fd.get('to' + i) === (x.to || {}).id ? x.why : '직접 고름', false); else moveToShipper(x.r, f, to, fd.get('to' + i) === (x.to || {}).id ? x.why : '직접 고름', false); n++; });   // 12/21 b: 청구 업체·의뢰처 보존
       if(typeof autoLog === 'function') autoLog('fwdmove', n);
       toast(`${n}건을 화주로 옮겼습니다.${skip ? ` 화주를 고르지 않은 ${skip}건은 그대로 둠.` : ''}`);
     }});

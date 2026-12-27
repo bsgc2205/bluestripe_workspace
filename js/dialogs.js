@@ -158,7 +158,7 @@ function openRecord(r, preset = {}){
         reqRqstNo: String(fd.get('reqRqstNo') || '').trim(),
         ...(fd.has('buyerId') && (fd.get('buyerId') || '') !== (rec.buyerId || '') ? (fd.get('buyerId') ? {buyerId:fd.get('buyerId'), buyerBy:'manual', buyerWhy:'기록 창에서 지정'} : {buyerId:'', buyerBy:'manual', buyerWhy:'기록 창에서 지움'}) : {}),   // 12/20 P2-2
         ...(fd.has('via') ? (() => { const v = fd.get('via') || '', b = fd.get('billTo') || ''; const o = {via:v, viaOff:!v && !!rec.via ? true : rec.viaOff || false, ...(v !== (rec.via || '') ? {viaBy:v ? 'manual' : '', viaSt:v ? 'sure' : '', viaWhy:v ? '기록 창에서 직접 지정' : '', viaCands:null} : {})};   // 11/21: 사람이 고친 의뢰처는 확정
-          if(b !== (rec.billTo || '')){ Object.assign(o, {billTo:b, billBy:b ? 'manual' : '', billSt:b ? 'sure' : '', billWhy:b ? '기록 창에서 직접 지정' : '', billRef:null}); }
+          if(b !== (rec.billTo || '')){ Object.assign(o, {billId:'', billTo:b, billBy:b ? 'manual' : '', billSt:b ? 'sure' : '', billWhy:b ? '기록 창에서 직접 지정' : '', billRef:null}); }
           else if(v !== (rec.via || '') && rec.billTo){ if(!v) Object.assign(o, {billTo:'', billBy:'', billSt:'', billWhy:'', billRef:null}); else if(rec.billBy === 'manual' && rec.billTo === 'via') Object.assign(o, {billSt:'re', billWhy:'의뢰처가 바뀜 — 포워더 청구를 사람이 정했던 건'}); else Object.assign(o, {billTo:'', billBy:'', billSt:'', billWhy:'', billRef:null}); }   // F5: 의뢰처 바뀌면 청구처 재검토
           if(!v){ o.billTo = ''; o.billBy = ''; o.billSt = ''; } return o; })() : {}),
         cond: fd.get('condKind') ? {...(rec.cond || {}), kind: fd.get('condKind'), ln: String(fd.get('condLn') || '').trim(), stsz: String(fd.get('condStsz') || '').trim()} : null,
