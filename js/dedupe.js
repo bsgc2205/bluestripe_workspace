@@ -21,8 +21,18 @@ function dupDomains(c){
   return [...out].filter(d => d && !FREE_MAIL.includes(d) && !/(^|\.)bsgc\.co\.kr$/.test(d));
 }
 function dupPairKey(a, b){ return [a, b].sort().join('|'); }
+/* 12/28 ① 영문 약자 = 한글 읽기(TDF = 티디에프, 'tdf'와 '티디에프코리아'), 필증 사업자번호로 같은 업체 찾기 */
+const LETTER_KO = {A:'에이', B:'비', C:'씨', D:'디', E:'이', F:'에프', G:'지', H:'에이치', I:'아이', J:'제이', K:'케이', L:'엘', M:'엠', N:'엔', O:'오', P:'피', Q:'큐', R:'알', S:'에스', T:'티', U:'유', V:'브이', W:'더블유', X:'엑스', Y:'와이', Z:'지'};
+function acroKo(s){ const t = String(s || '').trim().toUpperCase().replace(/[\s.&()\-,]/g, '').replace(/(CO|LTD|INC|CORP|KOREA)+$/, ''); return /^[A-Z]{2,6}$/.test(t) ? t.split('').map(ch => LETTER_KO[ch]).join('') : ''; }
+/* 기록에 붙은 필증의 주 역할(수입자·수출화주) 사업자번호가 다른 업체 번호와 같은 기록 수: Map(업체 id → Map(다른 업체 id → 건수)) */
+function certBizLinks(){
+  const out = new Map(); if(typeof certPrimOf !== 'function') return out;
+  db.records.forEach(r => (r.certs || []).forEach(c => { const p = certPrimOf(c); if(!p || !p.biz) return; const o = clientByBiz(p.biz); if(!o || o.id === r.clientId) return;
+    if(!out.has(r.clientId)) out.set(r.clientId, new Map()); const m = out.get(r.clientId); m.set(o.id, (m.get(o.id) || 0) + 1); }));
+  return out;
+}
 function dupCandidates(){
-  const notDup = new Set(db.settings.clientNotDup || []), cs = db.clients, out = [];
+  const notDup = new Set(db.settings.clientNotDup || []), cs = db.clients, out = [], cbl = certBizLinks();
   const domCount = new Map();
   const doms = new Map(cs.map(c => { const d = dupDomains(c); d.forEach(x => domCount.set(x, (domCount.get(x) || 0) + 1)); return [c.id, d]; }));
   const info = new Map(cs.map(c => [c.id, {k:dupNameKey(c.name), core:dupCore(c.name), biz:bizDigits(c.bizNo), ecm:String(c.ecm || '').replace(/\s/g, '').toUpperCase(), kws:[...kwList(c).filter(k => !k.startsWith('@')), ...(c.aliases || [])].map(dupNameKey)}]));   // 11/16 e 별칭도
@@ -41,6 +51,11 @@ function dupCandidates(){
     else if(contains(A.k, B.k) || contains(B.k, A.k)){ why.push('한쪽 상호가 다른 쪽을 포함'); lvl = Math.max(lvl, 1); }
     else if(A.core.length >= 2 && A.core === B.core){ why.push('업종 꼬리말 뺀 이름 같음'); lvl = Math.max(lvl, 1); }
     if(A.kws.some(k => k.length >= 2 && k === B.k) || B.kws.some(k => k.length >= 2 && k === A.k)){ why.push('검색어에 상대 업체 이름'); lvl = Math.max(lvl, 2); }
+    { const ka = acroKo(a.name), kb = acroKo(b.name);                     // 12/28 ① 영문 약자 = 한글 읽기
+      if((ka && (ka === B.core || ka === B.k)) || (kb && (kb === A.core || kb === A.k))){ why.push(`영문 약자 = 한글 읽기(${ka ? a.name + ' = ' + (ka) : b.name + ' = ' + kb})`); lvl = Math.max(lvl, 2); } }
+    { const nA = (cbl.get(a.id) || new Map()).get(b.id) || 0, nB = (cbl.get(b.id) || new Map()).get(a.id) || 0;   // 12/28 ① 필증 사업자번호
+      if(nA && !(B.biz.length === 10 && A.biz.length === 10)){ why.push(`${a.name} 기록 ${nA}건의 필증 화주 사업자번호가 ${b.name}`); lvl = Math.max(lvl, A.biz.length === 10 ? 2 : 3); }
+      if(nB && !(B.biz.length === 10 && A.biz.length === 10)){ why.push(`${b.name} 기록 ${nB}건의 필증 화주 사업자번호가 ${a.name}`); lvl = Math.max(lvl, B.biz.length === 10 ? 2 : 3); } }
     if(!why.length) continue;
     if(bizDiff){ if(A.k !== B.k) continue; why.push('사업자번호 다름 — 지점·공장일 수 있음'); lvl = 1; }
     out.push({a, b, why, lvl});
@@ -519,3 +534,27 @@ document.addEventListener('click', e => {
   if('ccNameok' in d){ const c = cl(d.ccNameok); if(!c) return; c.nameOk = officialName(c) && dupNameKey(officialName(c)) !== dupNameKey(c.name) ? officialName(c) : 'nts:' + c.name; c.updatedAt = nowIso(); commit(); toast(`‘${c.name}’ 이름을 그대로 둡니다(공식 상호가 다시 바뀌면 다시 표시).`); return; }
   if('ccRole' in d){ const [id, role] = d.ccRole.split('|'), c = cl(id); if(c){ c.role = role; c.updatedAt = nowIso(); commit(); toast(`‘${c.name}’을(를) ${role === 'fwd' ? '포워더' : '화주'}로 정했습니다.`); } return; }
 });
+
+/* 12/28 ① 확실한 같은 업체는 자동으로 합침(되돌리기: 업체 정리 › 합친 기록). 조건 — 없어질 쪽은 사업자번호가 없고, 남을 쪽은 사업자번호가 있으며,
+   근거가 ⓐ 없어질 쪽 기록의 필증 화주 사업자번호가 남을 쪽(그리고 그 업체 기록 중 다른 업체를 가리키는 필증이 없음) 또는 ⓑ 영문 약자=한글 읽기 + 메일 도메인·필증 이름 같은 근거 하나 더.
+   '다른 업체'로 표시한 짝(clientNotDup)·해외 바이어·포워더↔화주 짝은 건드리지 않음. 한 번에 5쌍까지 */
+let autoMergeKey = '';
+function autoMergeClients(){
+  if(!db || (typeof isAutoPc === 'function' && !isAutoPc())) return 0;
+  const key = `${today()}|${db.clients.length}|${db.records.length}|${(db.settings.clientNotDup || []).length}`; if(autoMergeKey === key) return 0; autoMergeKey = key;   // 업체·기록 수가 바뀌었거나 날이 바뀔 때만(업체 짝 비교는 무거움)
+  const cbl = certBizLinks(); let n = 0; const done = [];
+  dupCandidates().filter(x => x.lvl >= 2).forEach(x => {
+    if(n >= 5) return;
+    const a = db.clients.find(c => c.id === x.a.id), b = db.clients.find(c => c.id === x.b.id); if(!a || !b || a.archived || b.archived) return;
+    if(a.role === 'buyer' || b.role === 'buyer' || isFwd(a) !== isFwd(b)) return;
+    const ba = bizDigits(a.bizNo).length === 10, bb = bizDigits(b.bizNo).length === 10; if(ba === bb) return;
+    const [keep, gone] = ba ? [a, b] : [b, a];
+    const links = cbl.get(gone.id) || new Map(), toKeep = links.get(keep.id) || 0, toOther = [...links.entries()].filter(([id]) => id !== keep.id).reduce((s, [, v]) => s + v, 0);
+    const acro = x.why.some(w => /^영문 약자/.test(w)), more = x.why.some(w => /도메인|필증|통관고유부호|검색어/.test(w));
+    if(!((toKeep >= 1 && !toOther) || (acro && more))) return;
+    const lg = mergeClients(keep.id, gone.id); if(!lg) return;
+    lg.auto = true; lg.why = x.why.join(' · '); n++; done.push(`${gone.name} → ${keep.name}`);
+  });
+  if(n && typeof logProc === 'function') logProc('move', `같은 업체 자동 합치기 ${n}쌍: ${done.join(' / ')} (되돌리기: 업체 정리 › 합친 기록)`);
+  return n;
+}

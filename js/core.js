@@ -1,3 +1,5 @@
+/* 12/28 지금 판(index.html ?v=) — 자동 처리 PC 판 비교용 */
+const APP_VER = (() => { try{ const sc = [...document.scripts].find(x => /core\.js/.test(x.src)); return sc ? (new URL(sc.src).searchParams.get('v') || '') : ''; }catch(e){ return ''; } })();
 'use strict';
 const ITER = 310000;
 const LS_KEY = 'bsgc-ledger-v1';

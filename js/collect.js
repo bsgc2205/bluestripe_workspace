@@ -125,7 +125,7 @@ function certQueue(){
   const errWait = (o, id) => { const e = (o.certErr || {})[id]; return e && e.n >= 3 && e.at === today(); };   // 3번 넘게 실패한 파일은 하루 한 번만 다시
   (db.collectPending || []).forEach(x => { if(/\.pdf$/i.test(x.name || '') && !x.certTried && x.id && !errWait(x, x.id)) q.push({id:x.id, pend:x, hint:CERT_HINT.test(x.name)}); });
   db.records.filter(r => r.status !== '완료' || recDate(r) >= cut || r.certAgain || r.certAgainRole).forEach(r => (r.files || []).forEach(f => {
-    if(/\.pdf$/i.test(f.name || '') && f.id && String(f.id).length > 15 && !(r.certRead || {})[f.id] && !errWait(r, f.id)) q.push({id:f.id, rec:r, file:f, hint:CERT_HINT.test(f.name), fresh:!!(r.certAgainRole && !(r.certReread || {})[f.id])});
+    if(/\.pdf$/i.test(f.name || '') && f.id && String(f.id).length > 15 && !(r.certRead || {})[f.id] && !errWait(r, f.id)) q.push({id:f.id, rec:r, file:f, hint:CERT_HINT.test(f.name), fresh:!!(r.certAgainRole && !(r.certReread || {})[f.id] && db.settings.certSrvOld !== today())});
   }));
   return q.sort((a, b) => b.hint - a.hint).slice(0, 6);
 }
@@ -399,9 +399,12 @@ async function certRead0(manual){
       const docs = (res.docs && res.docs.length ? res.docs : [res.doc]).filter(d => d && (d.declNo || (d.lines || []).length));   // 한 파일에 필증 여러 장(11/13 e)
       if(x.pend){ x.pend.certTried = true; if(docs.length){ splitPending(x.pend, docs); pend++; } return; }
       x.rec.certRead = {...(x.rec.certRead || {}), [res.id]:today()};
-      if(x.fresh){ x.rec.certReread = {...(x.rec.certReread || {}), [res.id]:today()}; }
+      if(x.fresh){
+        if(docs.length && !docs.some(d => Array.isArray(d.parties))){ db.settings.certSrvOld = today(); x.rec.certAgainRole = true; }   // 12/28 ② 서버가 예전 판(역할 못 읽음) — 다시 읽기 완료로 치지 않음, 오늘은 더 요청 안 함
+        else x.rec.certReread = {...(x.rec.certReread || {}), [res.id]:today()};
+      }
       if(x.rec.certAgain && (x.rec.files || []).every(f => !/\.pdf$/i.test(f.name || '') || (x.rec.certRead || {})[f.id])) delete x.rec.certAgain;
-      if(x.rec.certAgainRole && (x.rec.files || []).every(f => !/\.pdf$/i.test(f.name || '') || (x.rec.certRead || {})[f.id])) delete x.rec.certAgainRole;
+      if(x.rec.certAgainRole && db.settings.certSrvOld !== today() && (x.rec.files || []).every(f => !/\.pdf$/i.test(f.name || '') || (x.rec.certRead || {})[f.id])) delete x.rec.certAgainRole;
       if(docs.length){ const a = applyCertDocs(x.rec, docs, x.file); recs++; items += a.made;
         try{ histAutoDepth++; [x.rec, ...(a.touched || [])].forEach(t => { const b = cfSnap(t), k = certChk(t, {force:true}); if(k && (k.moved || k.relinked)) cfLog(t, b, '필증 읽기 뒤 재판단'); }); } finally { histAutoDepth--; } }   // 12/21 읽자마자 재판단
     });
@@ -736,7 +739,15 @@ function certChk(r, opt){
   const res = {resolved:0, moved:0, relinked:0, reopened:0, ex:[], reread:0};
   if(!(r.certs || []).length){
     const m = r.certMismatch; if(!m) return null;
-    if(!m.ok && (r.files || []).some(f => f.name === m.file)){ if(!opt.dry && m.kind !== 'bundle') Object.assign(m, {kind:'bundle', why:`이 기록 필증이 없는 묶음 파일(${m.file}) — 다른 업체 필증 ${m.declNo || ''}은 각 기록으로 나눔, 이 파일이 이 기록 자료가 맞는지 확인`}); res.ex.push({e:{kind:'bundle'}}); return res; }
+    const bf = !m.ok && (r.files || []).find(f => f.name === m.file);
+    if(bf){
+      if(!opt.dry){
+        if(m.kind !== 'bundle') Object.assign(m, {kind:'bundle', why:`이 기록 필증이 없는 묶음 파일(${m.file}) — 다른 업체 필증 ${m.declNo || ''}은 각 기록으로 나눔, 이 파일이 이 기록 자료가 맞는지 확인`});
+        /* 12/28 ② 예전 판은 수입 필증 사업자번호를 납세의무자 칸에서 읽어 이 기록 필증도 '다른 업체'로 나눴을 수 있음 → 역할을 읽는 새 판으로 한 번 다시 읽음(신고번호·주 역할로 다시 나눔) */
+        if(!(r.certReread || {})[bf.id] && db.settings.certSrvOld !== today()){ r.certAgainRole = true; if(r.certRead) delete r.certRead[bf.id]; res.reread++; }
+      }
+      res.ex.push({e:{kind:'bundle'}}); return res;
+    }
     if(!opt.dry){ delete r.certMismatch; } res.resolved = 1; return res;
   }
   const sig = certSig(r); if(!opt.force && !opt.dry && r.certChkSig === sig) return null;
@@ -806,7 +817,16 @@ function certChkAll(){
   return n;
 }
 /* P0-2: evalStages 맨 앞에서(자동 완료 판단 전에) */
-function certPhase(){ try{ certJudgeAll(); return certChkAll(); }catch(e){ console.warn('certPhase', e); return 0; } }
+function certPhase(){
+  let n = 0;
+  try{ if(typeof autoMergeClients === 'function') n += autoMergeClients(); }catch(e){ console.warn('autoMerge', e); }   // 12/28 ① 같은 업체 먼저 합침(필증 화주 다름이 같이 풀림)
+  try{ if(typeof reconFill === 'function') n += reconFill(); }catch(e){ console.warn('reconFill', e); }             // 12/28 ⑤
+  try{ certJudgeAll(); n += certChkAll(); }catch(e){ console.warn('certPhase', e); }
+  try{ if(db.settings.certSrvOld && db.settings.certSrvOld !== today() && db.settings.certRetryAt !== today()){ db.settings.certRetryAt = today();   // 12/28 ② 서버가 예전 판이었으면 하루 한 번 다시 시도
+    db.records.filter(r => r.certAgainRole).forEach(r => (r.files || []).forEach(f => { if(/\.pdf$/i.test(f.name || '') && !(r.certReread || {})[f.id] && r.certRead) delete r.certRead[f.id]; })); } }catch(e){}
+  try{ if(typeof ledgerAlertSweep === 'function') n += ledgerAlertSweep(); }catch(e){ console.warn('ledgerSweep', e); }  // 12/28 ③
+  return n;
+}
 function certFixHTML(){
   const R = db.settings.certJudgeRep, log = db.certFixLog || [];
   if(!R && !log.length) return '';

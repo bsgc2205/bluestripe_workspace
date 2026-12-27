@@ -405,11 +405,20 @@ function stageActsHTML(r){
    참고: 체크리스트의 나머지 항목, 참고 서류, 청구처·의뢰처 확인, 수금(입금) 상태는 종결을 막지 않음. */
 const PAY_WAIT = /입금|수금|결제|송금|대금|payment/i;
 /* 결과(필증) 전달 근거와 날짜: 직접 표시 · 필증 송부 메일 · 체크리스트 '필증 송부' 단계 · 업체 설정(결과 전달 별도) */
+/* 12/28 ④ 보낸 필증 메일이 수집되지 않아도(customs@ 참조 없음) 화주가 우리 필증 메일에 답장·전달한 메일이 오면 전달 근거로 봄.
+   조건: 보낸 사람이 우리가 아님 · 제목이 RE:/FW:/회신 + 필증·면장 · 예정·요청 문구 없음 · 수리(통관) 날짜 이후 */
+function deliveredByReply(r){
+  const st = stageOf(r), base = (isExp(r) ? (st.accept || st.customs) : st.customs) || '';
+  if(!base) return null;
+  return (r.mails || []).filter(m => !isOwn(m.from) && String(m.date || '').slice(0, 10) >= base && /^\s*(re|fw|fwd|회신|답장|전달)\s*[:：\]]/i.test(String(m.subject || '')) && /필증|면장|면허|신고필증/.test(String(m.subject || '')) && !(typeof CERT_NEG !== 'undefined' && CERT_NEG.test(String(m.subject || ''))))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0] || null;
+}
 function recDelivered(r){
   const cl = db.clients.find(c => c.id === r.clientId) || {}, ck = r.checklist || [];
   const certStep = ck.find(x => STEP_EVENTS[1][1].test(x.text) && x.done && !x.na && (!x.auto || /파일/.test(x.auto))), ev = recEvents(r).certSent;   // 12/20: 사람이 체크했거나 파일 근거로 체크된 것만
   if(r.delivered) return {at:r.delivered.at || '', by:'직접 확인'};
   if(ev) return {at:ev.date, by:ev.src};
+  { const rp = deliveredByReply(r); if(rp) return {at:rp.date, by:`화주 회신 — “${String(rp.subject || '').slice(0, 30)}”`}; }   // 12/28 ④
   if(certStep) return {at:certStep.doneAt || '', by:'체크리스트'};
   if(cl.delivSkip) return {at:'', by:'업체 설정(결과 전달 별도)'};
   return null;
@@ -820,9 +829,11 @@ async function refreshCustoms0(force){
   if(!cfg.endpoint || !cfg.token) return;
   const cutoff = new Date(Date.now() - 12 * 3600e3).toISOString();
   const ldOpen = r => isExp(r) && (r.deadlines || []).some(d => d.kind === '수출물품 적재기한' && !d.done) && (r.date || '') >= addPeriod(today(), -60, 'd');   // 12/20 ②: 수출은 필증 회신으로 완료한 뒤에도 적재(선적)까지 확인
+  const alertRec = new Set(openAlerts().filter(a => a.kind === 'ledger').map(a => a.tid));
+  const pri = r => (!r.unipass ? 0 : 3) - (alertRec.has(r.id) ? 2 : 0) - (((r.doneBlock || {}).ks || []).includes('duty') ? 2 : 0) - (['accept', 'customs'].some(k => (r.stage || {})[k + 'Lv'] === 'chk') ? 1 : 0);   // 12/28 ③④: 근거 확인·납부 확인 대기 먼저
   const list = db.records.filter(r => (r.status !== '완료' || ldOpen(r)) && r.status !== '보류' && recIO(r) && (r.bl || r.cargoNo || r.refNo || r.mdfy || r.reqApreNo || r.reqRqstNo)
     && (force || !r.unipass || (r.unipass.at || '') < cutoff))
-    .sort((a, b) => ((a.unipass || {}).at || '') < ((b.unipass || {}).at || '') ? -1 : 1).slice(0, 15);   // 한 번도 확인 안 한 기록(새로 접수한 건)부터 15건씩
+    .sort((a, b) => pri(a) - pri(b) || (((a.unipass || {}).at || '') < ((b.unipass || {}).at || '') ? -1 : 1)).slice(0, 15);   // 한 번도 확인 안 한 기록(새로 접수한 건)부터 15건씩
   for(const r of list){
     const u = {...(r.unipass || {}), at:nowIso()};
     delete u.err;
@@ -1033,19 +1044,41 @@ function followCheck(r){
    ㉡ 사람이 완료한 신고 건 중 근거가 빠진 것(최근 60일): 필증 전달, 정산서(수입·건별·전도금), 관세 납부(수입·건별·세액 있음).
       자동 완료는 이 근거를 다 갖춰야 하므로 제외. 진행 중 건은 '종결 대기'·'정산서 미발송' 등 기존 묶음이 맡음(같은 건 두 번 안 나옴).
    근거가 들어오면 저절로 빠짐. '직접 확인함'은 그 기록에 남김(r.reconOk). */
+/* 12/28 ⑤ 메일 id → 붙은 기록(기록에 붙은 메일 + 같은 대화로 정해진 기록) */
+function reconMailRecs(){
+  const m = new Map(); db.records.forEach(r => (r.mails || []).forEach(x => m.set(x.id, r)));
+  if(typeof threadRecId === 'function'){ const byId = new Map(db.records.map(r => [r.id, r])); (mailCache || []).forEach(x => { if(m.has(x.id)) return; const id = threadRecId(x.subject || ''), r = id && byId.get(id); if(r) m.set(x.id, r); }); }
+  return m;
+}
+/* 12/28 ⑤ 신고번호가 없는 수출입 기록에 붙은 메일이 신고번호 하나(필증 파일·메일 신고번호)만 가리키면 기록 신고번호로 채움(출처 refNoBy.mail) */
+function reconFill(){
+  if(!(mailCache || []).length) return 0;
+  const byId = new Map((mailCache || []).map(m => [m.id, m])); let n = 0;
+  db.records.forEach(r => {
+    if(r.refNo || !['I', 'E'].includes(caseCode(r.type)) || (r.refs || []).some(x => x.kind === 'decl')) return;
+    const ds = new Map(); (r.mails || []).forEach(x => { const m = byId.get(x.id); if(!m) return; const cm = typeof certMail === 'function' ? certMail(m) : null, d = (cm && cm.byFile && cm.decl) || m.declNo || ''; if(d && DECL_LIKE.test(String(d).replace(/\s/g, ''))) ds.set(refTail(d), {d, m}); });
+    if(ds.size !== 1) return;
+    const {d, m} = [...ds.values()][0];
+    if(typeof refLookup === 'function'){ const L = refLookup({declNo:d}); if(L.cands.some(x => x.id !== r.id)) return; }   // 다른 기록이 이미 가진 번호면 건드리지 않음
+    r.refNo = d; r.refNoBy = {mail:m.id, at:today()}; r.updatedAt = nowIso(); addHist(r, `신고번호 채움(자동): ${d} — 붙은 메일 “${String(m.subject || '').slice(0, 40)}”`); n++;
+  });
+  return n;
+}
 function reconRows(){
   const out = [], since60 = addPeriod(today(), -60, 'd');
   const tails = new Set(); db.records.forEach(r => recKeys(r, 'decl').forEach(k => { const t = refTail(k); if(t) tails.add(t); }));
   const suf = new Set(); tails.forEach(x => { for(let i = 0; x.length - i >= 7; i++) suf.add(x.slice(i)); });   // 12/20 P2 성능: 뒷자리 맞춤을 기록마다 훑지 않고 끝부분 모음으로
   const has = no => { const t = refTail(no); if(!t) return true; if(tails.has(t)) return true; if(t.length < 7) return false; if(suf.has(t)) return true; for(let i = 1; t.length - i >= 7; i++) if(tails.has(t.slice(i))) return true; return false; };
-  const seen = new Map();
+  const seen = new Map(), onRec = reconMailRecs();
   (mailCache || []).forEach(m => {
     if((db.mailIgnored || []).includes(m.id)) return;
     const cm = typeof certMail === 'function' ? certMail(m) : null, d = (cm && cm.byFile && cm.decl) || m.declNo || '';
     if(!d || !DECL_LIKE.test(String(d).replace(/\s/g, '')) || has(d)) return;
-    const k = refTail(d); if(!seen.has(k)) seen.set(k, {d, m, n:0}); seen.get(k).n++;
+    const on = onRec.get(m.id);                                           // 12/28 ⑤ 기록에 붙은 메일: 그 기록에 신고번호가 없으면 reconFill이 채우므로 뺌, 다른 번호가 있으면 분할·추가 신고일 수 있어 남김
+    if(on && !recKeys(on, 'decl').length) return;
+    const k = refTail(d); if(!seen.has(k)) seen.set(k, {d, m, n:0, on}); seen.get(k).n++;
   });
-  seen.forEach(({d, m, n}, k) => out.push({key:'rc:decl:' + k, t1:`등록되지 않은 신고 ${d}`, t2:`메일 ${n}통 · ${String(m.date || '').slice(5, 10)} “${String(m.subject || '').slice(0, 50)}” — 신고 기록이 없음(실적·청구 누락 가능)`, lvl:'act',
+  seen.forEach(({d, m, n, on}, k) => out.push({key:'rc:decl:' + k, t1:`등록되지 않은 신고 ${d}`, t2:`${on ? `[기록 ${on.caseNo || on.title}에 붙은 메일 — 그 기록 번호와 다름(분할·추가 신고?)] ` : ''}메일 ${n}통 · ${String(m.date || '').slice(5, 10)} “${String(m.subject || '').slice(0, 50)}” — 신고 기록이 없음(실적·청구 누락 가능)`, lvl:'act',
     acts:BTN.link(`data-go="mail"`, 'customs@ 메일') + BTN.later('rc:decl:' + k)}));
   db.records.filter(r => r.status === '완료' && !r.autoDone && !r.reconOk && (r.date || '') >= since60 && ['I', 'E'].includes(caseCode(r.type))).forEach(r => {
     const st = stageOf(r), u = r.unipass || {}, miss = [];

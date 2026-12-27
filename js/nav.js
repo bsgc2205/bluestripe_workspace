@@ -179,7 +179,9 @@ function checkGroups(){
   }
   { const fresh = r => isExp(r) && (r.doneBlock.ks || []).every(k => k === 'deliv') && (stageOf(r).accept || stageOf(r).customs || '') > addPeriod(today(), -3, 'd');   // 12/20 ②: 수출 수리 직후 필증 회신 전은 3일 동안 보통 상태
     const db2 = db.records.filter(r => r.status !== '완료' && r.doneBlock && !fresh(r) && ((r.doneBlock.ks || []).some(k => k !== 'duty') || (r.doneBlock.due && r.doneBlock.due < today())));   // 11/22 b: 관세 납부만 남은 건은 UNI-PASS·정산서로 저절로 풀리므로 기한이 지났을 때만   // 11/22 ③: 통관·청구는 확인됐는데 필수 업무가 남아 자동 종결을 멈춘 건(새 근거가 오면 저절로 풀림)
-    if(db2.length) g.push({k:'doneblk', s:'종결 대기', title:'종결 대기 — 통관·청구는 확인, 필수 업무 남음', why:'결과(필증) 전달·물류 후속·회신 대기·관세 납부가 확인되면 저절로 완료됩니다(관세 납부만 남은 건은 납부기한이 지났을 때만 보임). 다른 경로로 처리했으면 아래 버튼으로 근거를 남기세요', rows:db2.map(r => ({key:'done:' + r.id, t1:`${r.caseNo || ''} ${clientName(r.clientId)} · ${r.title}`.slice(0, 90), t2:r.doneBlock.why, lvl:'chk',
+    const dbk = {}; db2.forEach(r => ((r.doneBlock || {}).ks || ['기타']).forEach(k => dbk[k] = (dbk[k] || 0) + 1));   // 12/28 ④ 막힌 이유별 건수
+    const DBK = {deliv:'필증 전달 근거', duty:'관세 납부', cert:'필증 확인', wait:'회신 대기', logi:'물류 후속', ship:'선적 전'};
+    if(db2.length) g.push({k:'doneblk', s:'종결 대기', title:`종결 대기 — ${Object.entries(dbk).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${DBK[k] || k} ${v}`).join(' · ')}`, why:'결과(필증) 전달·물류 후속·회신 대기·관세 납부가 확인되면 저절로 완료됩니다(관세 납부만 남은 건은 납부기한이 지났을 때만 보임). 다른 경로로 처리했으면 아래 버튼으로 근거를 남기세요', rows:db2.map(r => ({key:'done:' + r.id, t1:`${r.caseNo || ''} ${clientName(r.clientId)} · ${r.title}`.slice(0, 90), t2:r.doneBlock.why, lvl:'chk',
       acts:((r.doneBlock.ks || []).includes('deliv') ? BTN.ok(`data-deliv-set="${esc(r.id)}"`, '결과 전달함') + BTN.link(`data-deliv-skip="${esc(r.clientId)}"`, '이 업체는 결과 전달 별도') : '') + ((r.doneBlock.ks || []).includes('wait') ? BTN.link(`data-cs-clear="${esc(r.id)}"`, '대기 해제') : '') + BTN.link(`data-edit-rec="${esc(r.id)}"`, '기록 열기') + BTN.later('done:' + r.id)}))}); }
   if(typeof resolveBillTo === 'function'){                                 // 11/14 P2: 포워더 의뢰 건 청구처 미정 — 11/21: '옮길 때 넣은 추정'도
     const cut = addPeriod(today(), -60, 'd');
@@ -376,5 +378,9 @@ setInterval(() => {                                                        // 30
   const lag = collectorLagNowH(), rows = [];
   if(mailCollectorAt && lag > 1) rows.push({key:'coll:down:' + String(mailCollectorAt).slice(0, 13), t1:`메일 수집기 ${lag >= 24 ? Math.floor(lag / 24) + '일' : Math.floor(lag) + '시간'} 넘게 실행 기록 없음`, t2:`마지막 실행 ${String(mailCollectorAt).slice(5, 16).replace('T', ' ')} — 수집기 PC가 켜져 있는지, 작업 스케줄러·collector.log 확인`, lvl:'act', acts:BTN.link('data-go="status"', '수집 상태')});
   (mailCollectorGaps || []).filter(x => String(x.to).slice(0, 10) >= addPeriod(today(), -7, 'd')).forEach(x => { const i = collGapInfo(x); if(i.sus) rows.push({key:'coll:gap:' + x.from, t1:`수집기 ${x.min}분 멈춤 ${String(x.from).slice(5, 16).replace('T', ' ')} ~ ${String(x.to).slice(11, 16)}`, t2:'근무 시간인데 그 구간 도착 메일 0통 — 한비로 메일함과 대조', lvl:'chk', acts:BTN.link('data-go="status"', '수집 상태') + BTN.later('coll:gap:' + x.from)}); });
+  if(db.settings.certSrvOld === today()){ const n = db.records.filter(r => r.certAgainRole).length;   // 12/28 ② 서버가 필증 역할을 못 읽음
+    rows.push({key:'coll:certsrv:' + today(), t1:`Apps Script 예전 판 — 필증 역할(수입자·납세의무자 등) 읽기 안 됨`, t2:`다시 읽기 대기 ${n}건 · gs-deploy\\배포.bat로 새 판 배포 → 다음 날 저절로 다시 읽음`, lvl:'act', acts:BTN.later('coll:certsrv:' + today())}); }
+  { const p = typeof autoPcInfo === 'function' ? autoPcInfo() : null, a = typeof autoPcSet === 'function' ? autoPcSet() : '', pv = p && p.stat && p.stat.ver && p.stat.ver.ok;   // 12/28 ② 자동 처리 PC 판
+    if(a && a !== pcId() && pv && APP_VER && pv < APP_VER) rows.push({key:'coll:autover:' + pv, t1:`자동 처리 PC가 예전 판(${pv}) — 이 PC는 ${APP_VER}`, t2:`${(p && p.name) || ''} PC에서 Workspace 창을 Ctrl+F5로 새로 고쳐야 새 자동 판단(필증 재판단 등)이 돕니다`, lvl:'act', acts:BTN.later('coll:autover:' + pv)}); }
   if(rows.length) g.unshift({k:'collector', s:'수집 장애', title:'메일 수집기 장애·누락 구간', why:'수집기 실행 기록(서버 기준)으로 판단합니다. 다시 돌면 저절로 빠집니다.', rows});
   return g; }; }

@@ -185,7 +185,7 @@ async function postRunStat(){
   const cfg = (db && db.settings.mail) || {};
   if(!cfg.endpoint || !cfg.token || rsUnsupported) return;
   rsPostAt = Date.now();
-  try{ const j = await syncPost(cfg, {op:'runstat', pc:pcId(), name:me ? me.name : '', label:pcLabel(), stat:runStat}); if(!j.ok && /알 수 없는 요청/.test(j.error || '')) rsUnsupported = true; }
+  try{ const j = await syncPost(cfg, {op:'runstat', pc:pcId(), name:me ? me.name : '', label:pcLabel(), stat:{...runStat, ver:{ok:APP_VER}}}); /* 12/28: 판 표시 */ if(!j.ok && /알 수 없는 요청/.test(j.error || '')) rsUnsupported = true; }
   catch(e){}
 }
 const markRunBase5 = markRun;
@@ -206,7 +206,7 @@ function runStatAllHTML(){
   if(!pcs.length) return '<p class="hint">아직 기록한 PC가 없습니다.</p>';
   const cell = s => !s ? '<span class="hint">-</span>' : s.err && (!s.ok || (s.fail || '') > s.ok) ? `<b class="bad" title="${esc(s.err)}">실패 ${esc(kstT(s.fail))}</b>` : s.ok ? `<span title="${esc(kstT(s.ok))}">${esc(ago(s.ok))}</span>` : '-';
   return `<div class="table-wrap"><table class="grid status-grid"><thead><tr><th>PC</th>${Object.values(RUN_KEYS).map(l => `<th>${esc(l.replace(/\s*\(.*\)/, ''))}</th>`).join('')}<th>마지막 보고</th></tr></thead><tbody>
-    ${pcs.map(([id, p]) => `<tr${id === pcId() ? ' class="me-row"' : ''}><td>${esc(p.name || '')}${id === pcId() ? ' <span class="tag">이 PC</span>' : ''}<div class="hint">${esc(p.label || '')}</div></td>${Object.keys(RUN_KEYS).map(k => `<td>${cell((p.stat || {})[k])}</td>`).join('')}<td class="hint">${esc(ago(p.at))}</td></tr>`).join('')}
+    ${pcs.map(([id, p]) => `<tr${id === pcId() ? ' class="me-row"' : ''}><td>${esc(p.name || '')}${id === pcId() ? ' <span class="tag">이 PC</span>' : ''}<div class="hint">${esc(p.label || '')}${p.stat && p.stat.ver && p.stat.ver.ok ? ` · 판 ${esc(p.stat.ver.ok)}${p.stat.ver.ok < APP_VER ? ' (예전 판)' : ''}` : ''}</div></td>${Object.keys(RUN_KEYS).map(k => `<td>${cell((p.stat || {})[k])}</td>`).join('')}<td class="hint">${esc(ago(p.at))}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 /* ---------- 11/20 자동 처리 PC ----------
@@ -233,7 +233,7 @@ function autoBeat(){ if(autoPcSet() === pcId() && Date.now() - rsPostAt > AUTO_H
 function autoPcHTML(){
   const a = autoPcSet(), me1 = a === pcId(), p = autoPcInfo(), take = a && !me1 && isAutoPc();
   const who = !a ? '<b>지정 안 함</b> — Workspace를 연 모든 PC가 각자 자동 처리(중복 글자 인식·UNI-PASS 조회·저장 충돌이 생길 수 있음)'
-    : me1 ? '<b>이 PC</b>' : `<b>${esc(p ? p.name || '' : '')}</b> <span class="hint">${esc(p ? p.label || '' : '')}${p && p.at ? ` · 마지막 소식 ${esc(ago(p.at))}` : ' · 소식 없음'}</span>`;
+    : me1 ? '<b>이 PC</b>' : `<b>${esc(p ? p.name || '' : '')}</b> <span class="hint">${esc(p ? p.label || '' : '')}${p && p.at ? ` · 마지막 소식 ${esc(ago(p.at))}` : ' · 소식 없음'}${p && p.stat && p.stat.ver && p.stat.ver.ok ? ` · 판 ${esc(p.stat.ver.ok)}${p.stat.ver.ok < APP_VER ? ' <b class="bad">(예전 판 — 그 PC에서 Ctrl+F5)</b>' : ''}` : ''}</span>`;
   const st = !a || me1 ? '이 PC가 자동 처리합니다.' : take ? '<b class="bad">지정 PC 소식이 70분 넘게 없어 이 PC가 대신 자동 처리 중</b>' : '이 PC는 메일 목록만 새로 받고, 자동 처리는 지정 PC가 합니다(버튼을 직접 누르면 이 PC에서 실행).';
   const rf = (typeof routeFixHTML === 'function' ? routeFixHTML() : '') + (typeof certFixHTML === 'function' ? certFixHTML() : '');
   return `<section class="auto-pc" style="margin:.2rem 0 1rem"><div class="sec-head"><h3>자동 처리 PC</h3><span class="hint">늘 켜 두는 PC 한 대에서 Workspace 창을 열어 두고 지정하세요</span></div>

@@ -209,8 +209,9 @@ function ledgerCheck(r, u){
       addHist(r, `${stageName(r, k)} UNI-PASS로 확인됨`); r.updatedAt = nowIso(); return;
     }
     if(!(r.bl || r.refNo || u.dclrNo)) return;                          // 조회할 번호가 없으면 비교할 수 없음
-    const days = (Date.now() - new Date(st[k] + 'T00:00:00').getTime()) / 864e5;
-    if(days < 2) return;
+    if(r.status === '완료' || r.status === '보류') return;                 // 12/28 ③ 끝난 건은 새로 만들지 않음
+    if(typeof bizDaysSince === 'function' ? bizDaysSince(st[k]) < 2 : (Date.now() - new Date(st[k] + 'T00:00:00').getTime()) / 864e5 < 2) return;   // 영업일 2일
+    if(isExp(r) && k === 'customs' && !(u.loadDue && u.loadDue < today())) return;   // 12/28 ③ 수출 선적은 적재기한 전까지 정상 지연
     addAlert({key:`ledger|${r.id}|${k}|${st[k]}`, kind:'ledger', ttype:'rec', tid:r.id,
       title:`메일과 UNI-PASS가 다름: ${r.caseNo || ''} ${r.title}`.trim(),
       text:`${stageName(r, k)} 메일(${st[k]}, ${st[k + 'By'] || ''})은 있지만 UNI-PASS에서는 아직 ${u.last || u.cscl || '수리가 확인되지 않습니다'}.\n신고번호·B/L이 맞는지, 분할·정정 건(다른 신고번호)인지 확인하세요. 확인되면 기록에서 ‘확인 완료’를 누르세요.`});
@@ -225,3 +226,21 @@ document.addEventListener('click', e => {
     if(r && confirm(`‘${r.title}’의 ${stageName(r, k)}을(를) 확인했나요?\n(메일 글만으로 표시된 단계입니다. 필증·UNI-PASS로 확인한 뒤 누르세요.)`)){ confirmStage(r, k); commit(); toast('확인했습니다.'); } return; }
   if(e.target.closest('[data-ledger-move]')){ moveUpdateRecs(); return; }
 });
+
+/* 12/28 ③ '메일과 UNI-PASS가 다름' 알림 자동 정리: 그 단계가 UNI-PASS·필증·직원 확인으로 확인됐거나(chk 아님), 날짜가 바뀌었거나, 기록이 완료·보류·삭제됐거나,
+   수출 선적 단계인데 적재기한 전이면 닫음. evalStages 앞(certPhase)에서 */
+function ledgerAlertSweep(){
+  let n = 0;
+  openAlerts().filter(a => a.kind === 'ledger').forEach(a => {
+    const [, rid, k, d] = String(a.key || '').split('|'), r = db.records.find(x => x.id === rid), st = (r && r.stage) || {}, u = (r && r.unipass) || {};
+    let why = '';
+    if(!r) why = '기록 없음';
+    else if(r.status === '완료' || r.status === '보류') why = `기록 ${r.status}`;
+    else if(!st[k] || st[k] !== d) why = '단계 날짜 바뀜';
+    else if(st[k + 'Lv'] !== 'chk') why = '단계 확인됨';
+    else if(isExp(r) && k === 'customs' && !(u.loadDue && u.loadDue < today())) why = '적재기한 전(정상 지연)';
+    if(!why) return;
+    a.status = 'done'; a.doneAt = nowIso(); a.doneBy = 'auto'; a.doneWhy = why; n++;
+  });
+  return n;
+}
